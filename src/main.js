@@ -5,7 +5,7 @@ import './style.css';
 import { CHARACTER_CONFIGS, ROOM_VIEWS } from './scene/config.js';
 import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
-import { ChibiCharacter } from './scene/character.js';
+import { ChibiCharacter, ActivitySpotCoordinator } from './scene/character.js';
 import { StaffSidebar } from './ui/staffSidebar.js';
 import {
   generateStaffReply,
@@ -187,8 +187,8 @@ sunLight.shadow.camera.bottom = -14;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-// Cahaya pengisi lembut di zon belajar pastel (Bilik 3)
-const studyFillLight = new THREE.PointLight(0xfce7f3, 0.5, 11);
+// Cahaya pengisi hangat lembut di zon belajar minimalis (Bilik 3 — Krim & Sage)
+const studyFillLight = new THREE.PointLight(0xfff3de, 0.58, 11);
 studyFillLight.position.set(7.2, 2.8, -5.2);
 scene.add(studyFillLight);
 
@@ -217,6 +217,7 @@ const rowsById = new Map();
 const characters = [];
 const charactersById = new Map();
 const activeTasks = new Map();
+const activityCoordinator = new ActivitySpotCoordinator();
 let selectedCharacter = null;
 let hoveredCharacter = null;
 
@@ -450,17 +451,27 @@ function cancelAiTask(character) {
 }
 
 function syncDeskAndUI(character) {
+  const activeTask = activeTasks.get(character.id);
+  const isAtDesk = character.activity === 'work';
+  const isProcessingAi = Boolean(
+    activeTask && activeTask.phase === 'working' && isAtDesk
+  );
+
   // Monitor hanya aktif menyala apabila karakter sedang duduk di meja ('work')
-  furniture.setDeskActive(character.id, character.activity === 'work');
+  // dan berkelip lembut apabila AI sedang aktif memproses tugas
+  furniture.setDeskActive(character.id, isAtDesk);
+  furniture.setDeskProcessing(character.id, isProcessingAi);
+  character.setAiProcessing(isProcessingAi);
 
   // Apabila karakter sampai di meja untuk tugas aktif, kekal mod Kerja sepanjang menunggu jawapan API
-  const activeTask = activeTasks.get(character.id);
   if (
     activeTask &&
     activeTask.phase === 'walking_to_desk' &&
     character.activity === 'work'
   ) {
     beginDeskWorkPhase(character, activeTask);
+    furniture.setDeskProcessing(character.id, true);
+    character.setAiProcessing(true);
   }
 
   const btn = buttonsById.get(character.id);
@@ -476,7 +487,12 @@ function syncDeskAndUI(character) {
 }
 
 CHARACTER_CONFIGS.forEach((cfg) => {
-  const character = new ChibiCharacter(cfg, syncDeskAndUI, selectCharacter);
+  const character = new ChibiCharacter(
+    cfg,
+    syncDeskAndUI,
+    selectCharacter,
+    activityCoordinator
+  );
   scene.add(character.group);
   characters.push(character);
   charactersById.set(cfg.id, character);
@@ -620,11 +636,12 @@ if (controlPanelEl && togglePanelBtn) {
   });
 }
 
-// 8b. Raycaster untuk klik & hover karakter 3D
+// 8b. Raycaster untuk klik & hover karakter 3D (mesra karakter yang sedang berjalan)
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 const characterGroups = characters.map((ch) => ch.group);
 let pointerDownPos = null;
+let pointerDownChar = null;
 
 function pickCharacterAtClientPoint(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
@@ -656,6 +673,8 @@ function handlePointerDown(event) {
     y: event.clientY,
     pointerType: event.pointerType,
   };
+  // Simpan karakter pada pointerdown supaya klik ke atas karakter berjalan tetap tepat
+  pointerDownChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
 }
 
 function handlePointerMove(event) {
@@ -687,13 +706,16 @@ function handlePointerUp(event) {
   const maxTapDist =
     pointerDownPos.pointerType === 'touch' || event.pointerType === 'touch'
       ? 14
-      : 6;
+      : 8;
+  const downChar = pointerDownChar;
   pointerDownPos = null;
+  pointerDownChar = null;
 
   // Bezakan klik/sentuhan sebenar daripada seretan OrbitControls
   if (dist > maxTapDist) return;
 
-  const hitChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
+  const hitChar =
+    pickCharacterAtClientPoint(event.clientX, event.clientY) || downChar;
   if (hitChar) {
     selectCharacter(hitChar);
   }
@@ -740,6 +762,7 @@ function animate() {
   const elapsed = clock.getElapsedTime();
 
   officeRoom.update(elapsed);
+  furniture.update(elapsed);
   characters.forEach((ch) => ch.update(delta, elapsed));
 
   // Kemas kini paparan masa menunggu jawapan Gemini AI bagi staf yang sedang di meja
@@ -800,6 +823,7 @@ if (import.meta.hot) {
       task.abortController.abort();
     }
     activeTasks.clear();
+    characters.forEach((ch) => ch.dispose());
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('keydown', handleKeyDown);
