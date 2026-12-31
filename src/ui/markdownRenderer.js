@@ -1,0 +1,231 @@
+/**
+ * Pemapar Markdown ringan & selamat (XSS-safe) untuk jawapan AI dalam Panel Sisi,
+ * bersama penukar teks bersih untuk butang 'Salin Jawapan'.
+ */
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatInline(rawText) {
+  const codeSpans = [];
+  let text = escapeHtml(rawText);
+
+  // Lindungi inline code supaya simbol * atau _ di dalamnya tidak diformat
+  text = text.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeSpans.length;
+    codeSpans.push(`<code class="md-inline-code">${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // Tebal + condong (***teks***)
+  text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+
+  // Tebal (**teks** atau __teks__)
+  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  text = text.replace(/(^|[^\w])__(.+?)__(?=$|[^\w])/g, '$1<strong>$2</strong>');
+
+  // Condong (*teks* atau _teks_) tanpa memecahkan snake_case
+  text = text.replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
+  text = text.replace(/(^|[^\w])_(?!\s)(.+?)(?<!\s)_(?=$|[^\w])/g, '$1<em>$2</em>');
+
+  // Garis potong (~~teks~~)
+  text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
+
+  // Pulihkan inline code
+  text = text.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || '');
+
+  return text;
+}
+
+function isTableSeparatorLine(line) {
+  return /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line);
+}
+
+function splitTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+/**
+ * Menukar teks Markdown daripada Gemini API kepada HTML terformat yang selamat.
+ */
+export function renderMarkdownToHtml(markdown) {
+  if (!markdown) return '';
+
+  const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n');
+  const html = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // Baris kosong
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Blok kod (``` ... ```)
+    if (trimmed.startsWith('```')) {
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1; // langkau penutup ```
+      html.push(
+        `<pre class="md-code-block"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`
+      );
+      continue;
+    }
+
+    // Garis pemisah (---, ***, ___)
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      html.push('<hr class="md-hr" />');
+      i += 1;
+      continue;
+    }
+
+    // Tajuk (# hingga ######)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      const level = Math.min(headingMatch[1].length, 4);
+      const headingText = headingMatch[2].replace(/\s+#+\s*$/, '');
+      html.push(`<h${level + 2} class="md-heading md-h${level}">${formatInline(headingText)}</h${level + 2}>`);
+      i += 1;
+      continue;
+    }
+
+    // Jadual Markdown (pipe table)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const headers = splitTableRow(lines[i]);
+      i += 2; // langkau baris header & pemisah
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+
+      const thead = `<thead><tr>${headers
+        .map((h) => `<th>${formatInline(h)}</th>`)
+        .join('')}</tr></thead>`;
+      const tbody = rows.length
+        ? `<tbody>${rows
+            .map(
+              (r) =>
+                `<tr>${headers
+                  .map((_, colIdx) => `<td>${formatInline(r[colIdx] || '')}</td>`)
+                  .join('')}</tr>`
+            )
+            .join('')}</tbody>`
+        : '';
+
+      html.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+
+    // Petikan (> ...)
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      html.push(
+        `<blockquote class="md-quote">${quoteLines
+          .map((q) => formatInline(q))
+          .join('<br />')}</blockquote>`
+      );
+      continue;
+    }
+
+    // Senarai tidak bernombor (*, -, •)
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        const itemText = lines[i].trim().replace(/^[-*•]\s+/, '');
+        items.push(`<li>${formatInline(itemText)}</li>`);
+        i += 1;
+      }
+      html.push(`<ul class="md-list">${items.join('')}</ul>`);
+      continue;
+    }
+
+    // Senarai bernombor (1. ..., 2. ...)
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        const itemText = lines[i].trim().replace(/^\d+[.)]\s+/, '');
+        items.push(`<li>${formatInline(itemText)}</li>`);
+        i += 1;
+      }
+      html.push(`<ol class="md-list md-ordered">${items.join('')}</ol>`);
+      continue;
+    }
+
+    // Perenggan biasa
+    const paraLines = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (
+        !cur ||
+        cur.startsWith('```') ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(cur) ||
+        /^#{1,6}\s+/.test(cur) ||
+        /^>\s?/.test(cur) ||
+        /^[-*•]\s+/.test(cur) ||
+        /^\d+[.)]\s+/.test(cur) ||
+        (cur.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(cur);
+      i += 1;
+    }
+
+    if (paraLines.length > 0) {
+      html.push(
+        `<p class="md-p">${paraLines.map((l) => formatInline(l)).join('<br />')}</p>`
+      );
+    }
+  }
+
+  return html.join('');
+}
+
+/**
+ * Menukar teks Markdown kepada teks biasa yang kemas (tanpa simbol ###, **, * mentah)
+ * supaya lebih sedap dibaca bila pengguna klik 'Salin Jawapan'.
+ */
+export function markdownToCleanText(markdown) {
+  if (!markdown) return '';
+
+  return String(markdown)
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, '$1')
+    .replace(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/gm, '$1')
+    .replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\*\*\*(.+?)\*\*\*/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(^|[^\w])__(.+?)__(?=$|[^\w])/g, '$1$2')
+    .replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, '$1')
+    .replace(/(^|[^\w])_(?!\s)(.+?)(?<!\s)_(?=$|[^\w])/g, '$1$2')
+    .replace(/~~(.+?)~~/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
