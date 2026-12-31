@@ -2,9 +2,46 @@ const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models
 const NETLIFY_GEMINI_ENDPOINT = '/.netlify/functions/gemini';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
+export const DEV_WORKSPACE_NOTICE =
+  'Mod pembangunan lokal (tanpa Netlify Function): Alat Google Workspace (Drive, Calendar & Tasks) aktif di laman Netlify atau apabila dijalankan melalui bunx netlify dev.';
+
+let netlifyFunctionMissingInDev = false;
+
 export function getGeminiModel() {
   const raw = import.meta.env.VITE_GEMINI_MODEL;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_GEMINI_MODEL;
+}
+
+/**
+ * Mengembalikan tarikh/masa semasa peranti dalam format ISO 8601
+ * berzon waktu Malaysia (Asia/Kuala_Lumpur, +08:00).
+ */
+export function getMalaysiaIsoNow(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const hour = map.hour === '24' ? '00' : map.hour;
+    return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}:${map.second}+08:00`;
+  } catch {
+    // Fallback manual +08:00 jika persekitaran tidak menyokong timeZone IANA
+    const myDate = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${myDate.getUTCFullYear()}-${pad(myDate.getUTCMonth() + 1)}-${pad(
+      myDate.getUTCDate()
+    )}T${pad(myDate.getUTCHours())}:${pad(myDate.getUTCMinutes())}:${pad(
+      myDate.getUTCSeconds()
+    )}+08:00`;
+  }
 }
 
 const PLACEHOLDER_KEYS = new Set([
@@ -94,7 +131,7 @@ function extractReplyText(data) {
   const parts = candidate.content?.parts;
   const text = Array.isArray(parts)
     ? parts
-        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .map((part) => (typeof part?.text === 'string' && !part?.thought ? part.text : ''))
         .join('')
         .trim()
     : '';
@@ -116,13 +153,24 @@ function extractReplyText(data) {
 }
 
 /**
- * Mod Produksi (Netlify): hantar permintaan ke Netlify Serverless Function
- * tanpa sebarang kunci API di pelayar web.
+ * Mod Produksi (Netlify) & `bunx netlify dev`: hantar permintaan ke Netlify Serverless Function
+ * berserta konteks roomKey, staffName, dan nowIso (+08:00) tanpa kunci API di pelayar web.
  */
-async function callNetlifyGeminiFunction({ prompt, systemPrompt, model, signal }) {
+async function callNetlifyGeminiFunction({
+  prompt,
+  systemPrompt,
+  roomKey,
+  staffName,
+  nowIso,
+  model,
+  signal,
+}) {
   const requestBody = {
     prompt,
     systemPrompt,
+    roomKey,
+    staffName,
+    nowIso,
   };
   if (model) {
     requestBody.model = model;
@@ -186,17 +234,30 @@ async function callNetlifyGeminiFunction({ prompt, systemPrompt, model, signal }
       (typeof data?.model === 'string' && data.model.trim()) ||
       model ||
       DEFAULT_GEMINI_MODEL,
+    actionsExecuted: Array.isArray(data?.actionsExecuted)
+      ? data.actionsExecuted
+      : [],
+    workspaceEnabled: Boolean(data?.workspaceEnabled),
+    devWorkspaceNotice: '',
   };
 }
 
 /**
- * Mod Pembangunan Lokal (localhost): panggilan terus ke Gemini REST API
- * menggunakan VITE_GEMINI_API_KEY daripada fail .env.
+ * Mod Pembangunan Lokal (localhost Vite sahaja): panggilan terus ke Gemini REST API
+ * menggunakan VITE_GEMINI_API_KEY daripada fail .env (tanpa alat Google Workspace).
  */
-async function callDirectGeminiApi({ prompt, systemPrompt, model, signal }) {
+async function callDirectGeminiApi({
+  prompt,
+  systemPrompt,
+  roomKey,
+  staffName,
+  nowIso,
+  model,
+  signal,
+}) {
   if (!isApiKeyConfigured()) {
     throw new AIServiceError(
-      'Kunci API Gemini (VITE_GEMINI_API_KEY) belum ditetapkan. Sila tambah kunci API dalam fail .env dan mulakan semula pelayan Vite.',
+      'Kunci API Gemini (VITE_GEMINI_API_KEY) belum ditetapkan. Sila tambah kunci API dalam fail .env dan mulakan semula pelayan Vite (atau jalankan melalui bunx netlify dev).',
       { code: 'MISSING_API_KEY' }
     );
   }
@@ -204,6 +265,20 @@ async function callDirectGeminiApi({ prompt, systemPrompt, model, signal }) {
   const apiKey = getGeminiApiKey();
   const targetModel = model || getGeminiModel();
   const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
+
+  const devContext = [
+    '[Konteks Mod Pembangunan Lokal]',
+    `- Tarikh & masa semasa pengguna: ${nowIso} (Asia/Kuala_Lumpur, +08:00).`,
+    staffName ? `- Staf aktif: ${staffName}` : '',
+    roomKey ? `- Kunci bilik: ${roomKey}` : '',
+    '- Alat Google Workspace (Drive, Calendar & Tasks) tidak tersedia dalam mod Vite terus tanpa Netlify Function. Jangan dakwa anda telah membaca/mencipta fail Drive, acara kalendar, atau tugasan secara langsung; sebaliknya berikan draf atau cadangan yang sedia digunakan.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const fullSystemPrompt = systemPrompt
+    ? `${systemPrompt}\n\n${devContext}`
+    : devContext;
 
   const payload = {
     contents: [
@@ -215,13 +290,10 @@ async function callDirectGeminiApi({ prompt, systemPrompt, model, signal }) {
     generationConfig: {
       temperature: 0.7,
     },
+    systemInstruction: {
+      parts: [{ text: fullSystemPrompt }],
+    },
   };
-
-  if (systemPrompt) {
-    payload.systemInstruction = {
-      parts: [{ text: systemPrompt }],
-    };
-  }
 
   let response;
   try {
@@ -269,24 +341,32 @@ async function callDirectGeminiApi({ prompt, systemPrompt, model, signal }) {
   return {
     text,
     model: targetModel,
+    actionsExecuted: [],
+    workspaceEnabled: false,
+    devWorkspaceNotice: DEV_WORKSPACE_NOTICE,
   };
 }
 
 /**
- * Menghantar arahan tugas kepada Gemini AI.
- * - Mod produksi (import.meta.env.PROD): melalui /.netlify/functions/gemini (selamat di pelayan).
- * - Mod pembangunan (import.meta.env.DEV): panggilan terus menggunakan VITE_GEMINI_API_KEY di localhost.
+ * Menghantar arahan tugas kepada Gemini AI berserta konteks bilik & masa Malaysia (+08:00).
+ * - Mod produksi (import.meta.env.PROD): melalui /.netlify/functions/gemini (menyokong Google Workspace Function Calling).
+ * - Mod pembangunan (import.meta.env.DEV): cuba /.netlify/functions/gemini dahulu (untuk bunx netlify dev);
+ *   jika tiada (404 pada Vite biasa), jatuh ke panggilan terus VITE_GEMINI_API_KEY bersama nota kecil Workspace.
  *
  * @param {object} options
  * @param {string} options.prompt - Arahan tugas daripada pengguna.
  * @param {string} [options.systemPrompt] - System instruction mengikut peranan staf.
+ * @param {string} [options.roomKey] - Kunci folder bilik Apps Script (srm, sjk, personal, studio, media).
+ * @param {string} [options.staffName] - Nama staf AI yang bertugas.
  * @param {string} [options.model] - Nama model Gemini pilihan.
  * @param {AbortSignal} [options.signal] - Isyarat pembatalan fetch jika tugas dibatalkan.
- * @returns {Promise<{ text: string, model: string }>}
+ * @returns {Promise<{ text: string, model: string, actionsExecuted: Array, workspaceEnabled: boolean, devWorkspaceNotice: string }>}
  */
 export async function generateStaffReply({
   prompt,
   systemPrompt = '',
+  roomKey = '',
+  staffName = '',
   model,
   signal,
 }) {
@@ -299,30 +379,44 @@ export async function generateStaffReply({
 
   const cleanSystemPrompt =
     typeof systemPrompt === 'string' ? systemPrompt.trim() : '';
+  const cleanRoomKey = typeof roomKey === 'string' ? roomKey.trim() : '';
+  const cleanStaffName = typeof staffName === 'string' ? staffName.trim() : '';
   const explicitModel = typeof model === 'string' && model.trim() ? model.trim() : '';
+  const nowIso = getMalaysiaIsoNow();
+
+  const requestArgs = {
+    prompt: cleanPrompt,
+    systemPrompt: cleanSystemPrompt,
+    roomKey: cleanRoomKey,
+    staffName: cleanStaffName,
+    nowIso,
+    model: explicitModel,
+    signal,
+  };
 
   if (import.meta.env.PROD) {
-    return callNetlifyGeminiFunction({
-      prompt: cleanPrompt,
-      systemPrompt: cleanSystemPrompt,
-      model: explicitModel,
-      signal,
-    });
+    return callNetlifyGeminiFunction(requestArgs);
   }
 
   if (import.meta.env.DEV) {
-    return callDirectGeminiApi({
-      prompt: cleanPrompt,
-      systemPrompt: cleanSystemPrompt,
-      model: explicitModel,
-      signal,
-    });
+    if (!netlifyFunctionMissingInDev) {
+      try {
+        return await callNetlifyGeminiFunction(requestArgs);
+      } catch (err) {
+        if (err?.code === 'ABORTED') {
+          throw err;
+        }
+        // Pada Vite biasa tanpa `bunx netlify dev`, endpoint /.netlify/functions/gemini memulangkan 404
+        if (err?.status === 404) {
+          netlifyFunctionMissingInDev = true;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    return callDirectGeminiApi(requestArgs);
   }
 
-  return callNetlifyGeminiFunction({
-    prompt: cleanPrompt,
-    systemPrompt: cleanSystemPrompt,
-    model: explicitModel,
-    signal,
-  });
+  return callNetlifyGeminiFunction(requestArgs);
 }

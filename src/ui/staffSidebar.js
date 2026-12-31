@@ -4,11 +4,109 @@ import {
 } from './markdownRenderer.js';
 
 /**
- * Menguruskan Panel Sisi (Sidebar) tugas staf untuk Fasa 3.
+ * Menguruskan Panel Sisi (Sidebar) tugas staf untuk Fasa 6.
  * Memaparkan Nama Staf, Peranan, Status semasa (Kerja/Rehat),
- * kotak input arahan, butang 'Hantar Tugas', penunjuk panggilan AI,
+ * kotak input arahan, cadangan arahan pantas Google Workspace,
+ * butang 'Hantar Tugas', penunjuk panggilan AI, lencana tindakan Workspace,
  * dan senarai jawapan penuh AI bersama butang 'Salin Jawapan'.
  */
+const WORKSPACE_ACTION_LABELS = {
+  list_drive_files: {
+    ok: 'Fail Drive Disemak',
+    fail: 'Gagal Semak Fail Drive',
+    linkText: 'Buka Drive',
+  },
+  read_drive_file: {
+    ok: 'Fail Drive Dibaca',
+    fail: 'Gagal Baca Fail Drive',
+    linkText: 'Buka Fail',
+  },
+  create_drive_doc: {
+    ok: 'Dokumen Drive Dicipta',
+    fail: 'Gagal Cipta Dokumen',
+    linkText: 'Buka Dokumen',
+  },
+  list_calendar_events: {
+    ok: 'Jadual Kalendar Disemak',
+    fail: 'Gagal Semak Kalendar',
+    linkText: 'Buka Kalendar',
+  },
+  create_calendar_event: {
+    ok: 'Acara Kalendar Ditambah',
+    fail: 'Gagal Tambah Acara',
+    linkText: 'Buka Acara',
+  },
+  list_tasks: {
+    ok: 'Tugasan Disemak',
+    fail: 'Gagal Semak Tugasan',
+    linkText: 'Buka Tugasan',
+  },
+  create_task: {
+    ok: 'Tugasan Ditambah',
+    fail: 'Gagal Tambah Tugasan',
+    linkText: 'Buka Tugasan',
+  },
+};
+
+function isSafeHttpUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function buildWorkspaceActionsElement(actionsExecuted) {
+  const container = document.createElement('div');
+  container.className = 'reply-workspace-actions';
+
+  actionsExecuted.forEach((act) => {
+    const actionName = typeof act?.action === 'string' ? act.action : '';
+    const isOk = Boolean(act?.ok);
+    const meta = WORKSPACE_ACTION_LABELS[actionName] || {
+      ok: actionName || 'Tindakan Workspace Selesai',
+      fail: actionName ? `Gagal: ${actionName}` : 'Tindakan Workspace Gagal',
+      linkText: 'Buka Pautan',
+    };
+
+    const row = document.createElement('div');
+    row.className = `workspace-action-chip ${isOk ? 'is-ok' : 'is-failed'}`;
+
+    const info = document.createElement('div');
+    info.className = 'workspace-action-info';
+
+    const statusLine = document.createElement('span');
+    statusLine.className = 'workspace-action-status';
+    statusLine.textContent = `${isOk ? '✓' : '✕'} ${isOk ? meta.ok : meta.fail}`;
+    info.appendChild(statusLine);
+
+    const subText =
+      (typeof act?.title === 'string' && act.title.trim()) ||
+      (typeof act?.detail === 'string' && act.detail.trim()) ||
+      '';
+    if (subText) {
+      const detailSpan = document.createElement('span');
+      detailSpan.className = 'workspace-action-detail';
+      detailSpan.textContent = subText;
+      detailSpan.title = subText;
+      info.appendChild(detailSpan);
+    }
+
+    row.appendChild(info);
+
+    const safeUrl = isSafeHttpUrl(act?.url) ? act.url.trim() : '';
+    if (safeUrl) {
+      const linkBtn = document.createElement('a');
+      linkBtn.className = 'workspace-action-link';
+      linkBtn.href = safeUrl;
+      linkBtn.target = '_blank';
+      linkBtn.rel = 'noopener noreferrer';
+      linkBtn.textContent = `↗ ${meta.linkText}`;
+      linkBtn.title = `Buka pautan di tab baharu: ${safeUrl}`;
+      row.appendChild(linkBtn);
+    }
+
+    container.appendChild(row);
+  });
+
+  return container;
+}
 async function copyTextToClipboard(text) {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
@@ -386,6 +484,21 @@ export class StaffSidebar {
       promptBox.className = 'reply-prompt';
       promptBox.textContent = `Arahan: "${item.prompt}"`;
 
+      card.append(meta, promptBox);
+
+      // Paparkan lencana tindakan Google Workspace di atas teks jawapan jika wujud
+      if (Array.isArray(item.actionsExecuted) && item.actionsExecuted.length > 0) {
+        card.appendChild(buildWorkspaceActionsElement(item.actionsExecuted));
+      }
+
+      // Paparkan nota kecil yang jelas jika berjalan dalam mod DEV tanpa Netlify Function
+      if (item.devWorkspaceNotice) {
+        const noticeEl = document.createElement('div');
+        noticeEl.className = 'reply-dev-notice';
+        noticeEl.textContent = `ℹ ${item.devWorkspaceNotice}`;
+        card.appendChild(noticeEl);
+      }
+
       const messageBox = document.createElement('div');
       messageBox.className = 'reply-message';
       if (item.isError || item.cancelled) {
@@ -395,7 +508,7 @@ export class StaffSidebar {
         messageBox.innerHTML = renderMarkdownToHtml(item.reply);
       }
 
-      card.append(meta, promptBox, messageBox);
+      card.appendChild(messageBox);
 
       // Tambah butang 'Salin Jawapan' bagi jawapan AI yang berjaya
       if (!item.isError && !item.cancelled && item.reply) {

@@ -1037,6 +1037,92 @@ button {
   word-break: break-word;
 }
 
+/* Lencana Tindakan Google Workspace — Fasa 6 */
+.reply-workspace-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+
+.workspace-action-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.12);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.workspace-action-chip.is-failed {
+  border-color: rgba(248, 113, 113, 0.42);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.workspace-action-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.workspace-action-status {
+  font-weight: 700;
+  color: #86efac;
+  letter-spacing: 0.01em;
+}
+
+.workspace-action-chip.is-failed .workspace-action-status {
+  color: #fca5a5;
+}
+
+.workspace-action-detail {
+  color: #cbd5e1;
+  font-size: 0.69rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.workspace-action-link:hover {
+  background: rgba(56, 189, 248, 0.32);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #ffffff;
+}
+
+.reply-dev-notice {
+  margin-bottom: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px dashed rgba(251, 191, 36, 0.42);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
 .reply-message {
   font-size: 0.82rem;
   color: #f1f5f9;
@@ -1095,6 +1181,20 @@ button {
 .reply-message em {
   color: #e2e8f0;
   font-style: italic;
+}
+
+.reply-message .md-link {
+  color: #7dd3fc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(125, 211, 252, 0.55);
+  word-break: break-all;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.reply-message .md-link:hover {
+  color: #bae6fd;
+  text-decoration-color: #bae6fd;
 }
 
 .reply-message .md-hr {
@@ -1554,6 +1654,18 @@ button {
 
   .reply-message {
     font-size: 0.88rem;
+  }
+
+  .workspace-action-chip {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    font-size: 0.76rem;
+  }
+
+  .workspace-action-link {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 0.74rem;
   }
 
   .copy-reply-btn {

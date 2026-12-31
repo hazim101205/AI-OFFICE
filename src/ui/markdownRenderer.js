@@ -1,6 +1,7 @@
 /**
  * Pemapar Markdown ringan & selamat (XSS-safe) untuk jawapan AI dalam Panel Sisi,
- * bersama penukar teks bersih untuk butang 'Salin Jawapan'.
+ * menyokong pautan Markdown & URL boleh klik selamat (https/http sahaja)
+ * serta penukar teks bersih untuk butang 'Salin Jawapan'.
  */
 
 function escapeHtml(str) {
@@ -12,16 +13,42 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function formatInline(rawText) {
-  const codeSpans = [];
-  let text = escapeHtml(rawText);
+function isSafeHttpUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
 
-  // Lindungi inline code supaya simbol * atau _ di dalamnya tidak diformat
-  text = text.replace(/`([^`]+)`/g, (_, code) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code class="md-inline-code">${code}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
+/**
+ * Asingkan tanda baca penutup di hujung URL mentah (seperti titik atau kurungan luar)
+ * supaya URL kekal sah dan teks di belakangnya tidak terpotong.
+ */
+function splitTrailingUrlPunctuation(rawUrl) {
+  let url = rawUrl;
+  let trailing = '';
+
+  while (url.length > 0) {
+    const lastChar = url[url.length - 1];
+    if (/[.,;:!?'"\]]/.test(lastChar)) {
+      trailing = lastChar + trailing;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (lastChar === ')') {
+      const openCount = (url.match(/\(/g) || []).length;
+      const closeCount = (url.match(/\)/g) || []).length;
+      if (closeCount > openCount) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+
+  return { url, trailing };
+}
+
+function applyBasicFormatting(escapedText) {
+  let text = escapedText;
 
   // Tebal + condong (***teks***)
   text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
@@ -37,7 +64,54 @@ function formatInline(rawText) {
   // Garis potong (~~teks~~)
   text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
 
-  // Pulihkan inline code
+  return text;
+}
+
+function formatInline(rawText) {
+  const codeSpans = [];
+  const linkTokens = [];
+  let text = escapeHtml(rawText);
+
+  // 1. Lindungi inline code supaya simbol * atau URL di dalamnya tidak diformat
+  text = text.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeSpans.length;
+    codeSpans.push(`<code class="md-inline-code">${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // 2. Pautan Markdown [teks](https://...) yang selamat (http/https sahaja)
+  text = text.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s<>"')]+(?:\([^\s<>"')]*\)[^\s<>"')]*)*)\)/g,
+    (match, label, href) => {
+      if (!isSafeHttpUrl(href)) return match;
+      const idx = linkTokens.length;
+      const formattedLabel = applyBasicFormatting(label);
+      linkTokens.push(
+        `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${formattedLabel}</a>`
+      );
+      return `\u0000LINK${idx}\u0000`;
+    }
+  );
+
+  // 3. Pautan mentah https://... atau http://...
+  text = text.replace(
+    /\b(https?:\/\/[^\s<>"]+)/g,
+    (match) => {
+      const { url, trailing } = splitTrailingUrlPunctuation(match);
+      if (!isSafeHttpUrl(url)) return match;
+      const idx = linkTokens.length;
+      linkTokens.push(
+        `<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`
+      );
+      return `\u0000LINK${idx}\u0000${trailing}`;
+    }
+  );
+
+  // 4. Format teks tebal, condong & garis potong
+  text = applyBasicFormatting(text);
+
+  // 5. Pulihkan pautan & inline code
+  text = text.replace(/\u0000LINK(\d+)\u0000/g, (_, i) => linkTokens[Number(i)] || '');
   text = text.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || '');
 
   return text;
@@ -99,7 +173,9 @@ export function renderMarkdownToHtml(markdown) {
     if (headingMatch) {
       const level = Math.min(headingMatch[1].length, 4);
       const headingText = headingMatch[2].replace(/\s+#+\s*$/, '');
-      html.push(`<h${level + 2} class="md-heading md-h${level}">${formatInline(headingText)}</h${level + 2}>`);
+      html.push(
+        `<h${level + 2} class="md-heading md-h${level}">${formatInline(headingText)}</h${level + 2}>`
+      );
       i += 1;
       continue;
     }
@@ -132,7 +208,9 @@ export function renderMarkdownToHtml(markdown) {
             .join('')}</tbody>`
         : '';
 
-      html.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+      html.push(
+        `<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`
+      );
       continue;
     }
 
@@ -207,7 +285,7 @@ export function renderMarkdownToHtml(markdown) {
 
 /**
  * Menukar teks Markdown kepada teks biasa yang kemas (tanpa simbol ###, **, * mentah)
- * supaya lebih sedap dibaca bila pengguna klik 'Salin Jawapan'.
+ * sambil mengekalkan URL pautan supaya lebih berguna bila pengguna klik 'Salin Jawapan'.
  */
 export function markdownToCleanText(markdown) {
   if (!markdown) return '';
@@ -215,6 +293,7 @@ export function markdownToCleanText(markdown) {
   return String(markdown)
     .replace(/\r\n?/g, '\n')
     .replace(/```[^\n]*\n([\s\S]*?)```/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
     .replace(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/gm, '$1')
     .replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, '')
     .replace(/^\s*[-*]\s+/gm, '• ')

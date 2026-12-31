@@ -7,10 +7,7 @@ import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter, ActivitySpotCoordinator } from './scene/character.js';
 import { StaffSidebar } from './ui/staffSidebar.js';
-import {
-  generateStaffReply,
-  isApiKeyConfigured,
-} from './services/aiService.js';
+import { generateStaffReply } from './services/aiService.js';
 
 const container = document.getElementById('canvas-container');
 
@@ -272,14 +269,26 @@ function completeAiTask(character, task, result) {
   clearTaskDelayTimer(task);
   activeTasks.delete(character.id);
 
+  const actionsExecuted = Array.isArray(result.actionsExecuted)
+    ? result.actionsExecuted
+    : [];
+  const hasSuccessfulAction = actionsExecuted.some((act) => act?.ok);
+
   character.setTaskBadge(null);
-  character.showBubble('Tugas siap! Balik ke sofa dulu.', 3200);
+  character.showBubble(
+    hasSuccessfulAction
+      ? 'Tindakan Workspace siap! Balik ke sofa dulu.'
+      : 'Tugas siap! Balik ke sofa dulu.',
+    3200
+  );
 
   staffSidebar.setTaskState(character.id, null);
   staffSidebar.addReply(character.id, {
     prompt: task.prompt,
     reply: result.text,
     model: result.model,
+    actionsExecuted,
+    devWorkspaceNotice: result.devWorkspaceNotice || '',
     time: formatCurrentTime(),
   });
 
@@ -361,22 +370,6 @@ function beginDeskWorkPhase(character, task) {
 function startAiTask(character, prompt) {
   if (activeTasks.has(character.id)) return;
 
-  // Dalam mod pembangunan lokal, semak kunci API terlebih dahulu supaya ralat dipaparkan terus dengan kemas
-  if (import.meta.env.DEV && !isApiKeyConfigured()) {
-    const missingKeyMsg =
-      'Kunci API Gemini (VITE_GEMINI_API_KEY) belum ditetapkan. Sila tambah kunci API dalam fail .env dan mulakan semula pelayan Vite.';
-    staffSidebar.restoreDraftIfEmpty(character.id, prompt);
-    staffSidebar.showFormError(missingKeyMsg);
-    staffSidebar.addReply(character.id, {
-      prompt,
-      reply: missingKeyMsg,
-      time: formatCurrentTime(),
-      isError: true,
-    });
-    character.showBubble('Kunci API belum ditetapkan!', 3000);
-    return;
-  }
-
   const abortController = new AbortController();
   const task = {
     prompt,
@@ -406,10 +399,12 @@ function startAiTask(character, prompt) {
     syncDeskAndUI(character);
   }
 
-  // Jalankan panggilan Gemini REST API mengikut systemPrompt peranan staf
+  // Jalankan panggilan Gemini API berserta konteks bilik & peranan staf (Fasa 6)
   generateStaffReply({
     prompt,
     systemPrompt: character.config.systemPrompt,
+    roomKey: character.config.roomKey,
+    staffName: character.config.name,
     signal: abortController.signal,
   })
     .then((result) => {
