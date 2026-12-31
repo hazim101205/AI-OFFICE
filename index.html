@@ -2,7 +2,11 @@
 <html lang="ms">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f172a" />
     <title>AI-OFFICE — Pejabat Isometrik 3D</title>
   </head>
   <body>
@@ -14,37 +18,52 @@
         <span class="brand-dot"></span>
         <div>
           <h1>AI-OFFICE</h1>
-          <p>Pejabat AI 3D · Fasa 3</p>
+          <p>Pejabat AI 3D · Fasa 4</p>
         </div>
       </header>
 
       <!-- Panel Kawalan Kecil di Penjuru Skrin -->
-      <aside class="control-panel" aria-label="Kawalan Status Karakter">
+      <aside id="control-panel" class="control-panel" aria-label="Kawalan Status Karakter">
         <div class="panel-header">
           <div>
             <h2>Status Pasukan</h2>
             <span class="panel-subtitle">Klik staf atau tukar Kerja/Rehat</span>
           </div>
-          <button
-            id="btn-reset-camera"
-            class="icon-btn"
-            type="button"
-            title="Set semula sudut isometrik"
-            aria-label="Set semula sudut isometrik"
-          >
-            ↺
-          </button>
+          <div class="panel-header-actions">
+            <button
+              id="btn-reset-camera"
+              class="icon-btn"
+              type="button"
+              title="Set semula sudut isometrik"
+              aria-label="Set semula sudut isometrik"
+            >
+              ↺
+            </button>
+            <button
+              id="btn-toggle-panel"
+              class="icon-btn panel-toggle-btn"
+              type="button"
+              title="Minimumkan panel status"
+              aria-label="Minimumkan atau kembangkan panel status"
+              aria-expanded="true"
+              aria-controls="control-panel-body"
+            >
+              ▾
+            </button>
+          </div>
         </div>
 
-        <div id="character-controls" class="character-list"></div>
+        <div id="control-panel-body" class="panel-body">
+          <div id="character-controls" class="character-list"></div>
 
-        <div class="panel-footer">
-          <button id="btn-all-work" class="bulk-btn work" type="button">
-            Semua Kerja
-          </button>
-          <button id="btn-all-rest" class="bulk-btn rest" type="button">
-            Semua Rehat
-          </button>
+          <div class="panel-footer">
+            <button id="btn-all-work" class="bulk-btn work" type="button">
+              Semua Kerja
+            </button>
+            <button id="btn-all-rest" class="bulk-btn rest" type="button">
+              Semua Rehat
+            </button>
+          </div>
         </div>
       </aside>
 
