@@ -6,6 +6,7 @@ import { CHARACTER_CONFIGS } from './scene/config.js';
 import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter } from './scene/character.js';
+import { StaffSidebar } from './ui/staffSidebar.js';
 
 const container = document.getElementById('canvas-container');
 
@@ -194,14 +195,153 @@ scene.add(officeRoom.group);
 const furniture = buildFurniture();
 scene.add(furniture.group);
 
-// 8. Bina 3 Karakter Chibi & Sambung ke Panel UI
+// 8. Bina 3 Karakter Chibi, Panel Status & Panel Sisi Tugas (Fasa 2)
+const TASK_WORK_DURATION_MS = 3000;
 const controlsContainer = document.getElementById('character-controls');
 const buttonsById = new Map();
+const rowsById = new Map();
 const characters = [];
+const charactersById = new Map();
+const activeTasks = new Map();
+const replyCounterById = new Map();
+let selectedCharacter = null;
+let hoveredCharacter = null;
+
+function formatCurrentTime() {
+  return new Date().toLocaleTimeString('ms-MY', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function generateMockReply(character, prompt) {
+  const templates = character.config.mockReplies || [];
+  if (templates.length === 0) {
+    return `Baik! Arahan "${prompt}" telah selesai diproses (simulasi).`;
+  }
+  const count = replyCounterById.get(character.id) || 0;
+  replyCounterById.set(character.id, count + 1);
+  return templates[count % templates.length](prompt);
+}
+
+const staffSidebar = new StaffSidebar({
+  onSubmitTask: (character, prompt) => {
+    startTaskSimulation(character, prompt);
+  },
+  onClose: () => {
+    clearCharacterSelection();
+  },
+});
+
+function updateSelectionHighlights(targetChar) {
+  characters.forEach((ch) => {
+    const isMatch = Boolean(targetChar && ch.id === targetChar.id);
+    ch.setSelected(isMatch);
+    const row = rowsById.get(ch.id);
+    if (row) {
+      row.classList.toggle('is-selected', isMatch);
+    }
+  });
+}
+
+function selectCharacter(character) {
+  if (!character) return;
+  selectedCharacter = character;
+  updateSelectionHighlights(character);
+  staffSidebar.open(character);
+}
+
+function clearCharacterSelection() {
+  selectedCharacter = null;
+  updateSelectionHighlights(null);
+}
+
+function beginDeskWorkPhase(character, task) {
+  task.phase = 'working';
+  task.workStartedAt = performance.now();
+  character.setTaskBadge('Kerja 3s...');
+  staffSidebar.setTaskState(character.id, {
+    busy: true,
+    phase: 'working',
+    progress: 0,
+  });
+}
+
+function startTaskSimulation(character, prompt) {
+  if (activeTasks.has(character.id)) return;
+
+  const task = {
+    prompt,
+    phase: 'walking_to_desk',
+    workStartedAt: 0,
+    durationMs: TASK_WORK_DURATION_MS,
+  };
+  activeTasks.set(character.id, task);
+
+  character.setTaskBadge('Ke Meja...');
+  character.showBubble('Baik! Saya ke meja sekarang.', 2200);
+  staffSidebar.setTaskState(character.id, {
+    busy: true,
+    phase: 'walking_to_desk',
+    progress: 0,
+  });
+
+  if (character.activity === 'work') {
+    beginDeskWorkPhase(character, task);
+    syncDeskAndUI(character);
+  } else {
+    character.setMode('work');
+    syncDeskAndUI(character);
+  }
+}
+
+function completeTaskSimulation(character, task) {
+  activeTasks.delete(character.id);
+  const reply = generateMockReply(character, task.prompt);
+
+  character.setTaskBadge(null);
+  character.showBubble('Tugas siap! Balik ke sofa dulu.', 3200);
+
+  staffSidebar.setTaskState(character.id, null);
+  staffSidebar.addReply(character.id, {
+    prompt: task.prompt,
+    reply,
+    time: formatCurrentTime(),
+  });
+
+  // Selepas selesai di meja selama 3 saat, karakter jalan balik ke sofa
+  character.setMode('rest');
+  syncDeskAndUI(character);
+}
+
+function cancelTaskSimulation(character) {
+  const task = activeTasks.get(character.id);
+  if (!task) return;
+
+  activeTasks.delete(character.id);
+  character.setTaskBadge(null);
+  staffSidebar.setTaskState(character.id, null);
+  staffSidebar.addReply(character.id, {
+    prompt: task.prompt,
+    reply: 'Simulasi tugas dihentikan kerana status staf ditukar kepada Rehat.',
+    time: formatCurrentTime(),
+    cancelled: true,
+  });
+}
 
 function syncDeskAndUI(character) {
   // Monitor hanya aktif menyala apabila karakter sedang duduk di meja ('work')
   furniture.setDeskActive(character.id, character.activity === 'work');
+
+  // Apabila karakter sampai di meja untuk tugas aktif, mulakan tempoh kerja 3 saat
+  const activeTask = activeTasks.get(character.id);
+  if (
+    activeTask &&
+    activeTask.phase === 'walking_to_desk' &&
+    character.activity === 'work'
+  ) {
+    beginDeskWorkPhase(character, activeTask);
+  }
 
   const btn = buttonsById.get(character.id);
   if (btn) {
@@ -211,38 +351,50 @@ function syncDeskAndUI(character) {
       textSpan.textContent = character.targetMode === 'work' ? 'Kerja' : 'Rehat';
     }
   }
+
+  staffSidebar.syncCharacter(character);
 }
 
 CHARACTER_CONFIGS.forEach((cfg) => {
-  const character = new ChibiCharacter(cfg, syncDeskAndUI);
+  const character = new ChibiCharacter(cfg, syncDeskAndUI, selectCharacter);
   scene.add(character.group);
   characters.push(character);
+  charactersById.set(cfg.id, character);
 
   // Bina baris kawalan UI untuk setiap karakter
   const row = document.createElement('div');
   row.className = 'character-row';
   row.innerHTML = `
-    <div class="char-meta">
+    <button class="char-meta" type="button" title="Buka panel tugas ${cfg.name}">
       <span class="char-avatar" style="background:${cfg.accentColor}"></span>
       <div>
         <div class="char-name">${cfg.name}</div>
         <div class="char-role">${cfg.role}</div>
       </div>
-    </div>
+    </button>
     <button class="toggle-btn" type="button" data-mode="${cfg.initialState}" aria-label="Tukar status ${cfg.name}">
       <span class="status-indicator"></span>
       <span class="btn-label">${cfg.initialState === 'work' ? 'Kerja' : 'Rehat'}</span>
     </button>
   `;
 
+  const metaBtn = row.querySelector('.char-meta');
+  metaBtn.addEventListener('click', () => {
+    selectCharacter(character);
+  });
+
   const toggleBtn = row.querySelector('.toggle-btn');
   toggleBtn.addEventListener('click', () => {
     const nextMode = character.targetMode === 'work' ? 'rest' : 'work';
+    if (nextMode === 'rest') {
+      cancelTaskSimulation(character);
+    }
     character.setMode(nextMode);
     syncDeskAndUI(character);
   });
 
   buttonsById.set(cfg.id, toggleBtn);
+  rowsById.set(cfg.id, row);
   controlsContainer.appendChild(row);
   syncDeskAndUI(character);
 });
@@ -257,6 +409,7 @@ document.getElementById('btn-all-work').addEventListener('click', () => {
 
 document.getElementById('btn-all-rest').addEventListener('click', () => {
   characters.forEach((ch) => {
+    cancelTaskSimulation(ch);
     ch.setMode('rest');
     syncDeskAndUI(ch);
   });
@@ -270,6 +423,86 @@ document.getElementById('btn-reset-camera').addEventListener('click', () => {
   controls.target.copy(DEFAULT_TARGET);
   controls.update();
 });
+
+// 8b. Raycaster untuk klik & hover karakter 3D
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const characterGroups = characters.map((ch) => ch.group);
+let pointerDownPos = null;
+
+function pickCharacterAtClientPoint(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObjects(characterGroups, true);
+
+  for (const hit of hits) {
+    let obj = hit.object;
+    while (obj) {
+      if (obj.userData && obj.userData.characterId) {
+        return charactersById.get(obj.userData.characterId) || null;
+      }
+      obj = obj.parent;
+    }
+  }
+  return null;
+}
+
+function handlePointerDown(event) {
+  if (event.button !== 0) return;
+  pointerDownPos = { x: event.clientX, y: event.clientY };
+}
+
+function handlePointerMove(event) {
+  const hitChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
+  if (hoveredCharacter !== hitChar) {
+    if (hoveredCharacter) hoveredCharacter.setHovered(false);
+    hoveredCharacter = hitChar;
+    if (hoveredCharacter) hoveredCharacter.setHovered(true);
+  }
+  renderer.domElement.style.cursor = hitChar ? 'pointer' : 'grab';
+}
+
+function handlePointerLeave() {
+  if (hoveredCharacter) {
+    hoveredCharacter.setHovered(false);
+    hoveredCharacter = null;
+  }
+  renderer.domElement.style.cursor = 'default';
+}
+
+function handlePointerUp(event) {
+  if (event.button !== 0 || !pointerDownPos) return;
+  const dist = Math.hypot(
+    event.clientX - pointerDownPos.x,
+    event.clientY - pointerDownPos.y
+  );
+  pointerDownPos = null;
+
+  // Bezakan klik sebenar daripada seretan OrbitControls
+  if (dist > 6) return;
+
+  const hitChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
+  if (hitChar) {
+    selectCharacter(hitChar);
+  }
+}
+
+function handleKeyDown(event) {
+  if (event.key === 'Escape' && staffSidebar.isOpen()) {
+    staffSidebar.close();
+  }
+}
+
+renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+renderer.domElement.addEventListener('pointermove', handlePointerMove);
+renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
+renderer.domElement.addEventListener('pointerup', handlePointerUp);
+window.addEventListener('keydown', handleKeyDown);
 
 // 9. Responsif saiz tetingkap
 function handleResize() {
@@ -302,6 +535,26 @@ function animate() {
   officeRoom.update(elapsed);
   characters.forEach((ch) => ch.update(delta, elapsed));
 
+  // Kemas kini pemasa simulasi tugasan 3 saat bagi setiap staf yang sedang bekerja
+  if (activeTasks.size > 0) {
+    const now = performance.now();
+    for (const [charId, task] of activeTasks.entries()) {
+      if (task.phase !== 'working') continue;
+      const elapsedMs = now - task.workStartedAt;
+      const progress = Math.min(1, elapsedMs / task.durationMs);
+      staffSidebar.setTaskState(charId, {
+        busy: true,
+        phase: 'working',
+        progress,
+      });
+
+      if (elapsedMs >= task.durationMs) {
+        const ch = charactersById.get(charId);
+        if (ch) completeTaskSimulation(ch, task);
+      }
+    }
+  }
+
   controls.update();
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
@@ -314,6 +567,11 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);
+    window.removeEventListener('keydown', handleKeyDown);
+    renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+    renderer.domElement.removeEventListener('pointermove', handlePointerMove);
+    renderer.domElement.removeEventListener('pointerleave', handlePointerLeave);
+    renderer.domElement.removeEventListener('pointerup', handlePointerUp);
     resizeObserver.disconnect();
     controls.dispose();
     renderer.dispose();

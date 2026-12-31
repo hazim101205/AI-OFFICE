@@ -216,17 +216,23 @@ function buildChibiHead(config) {
  * pergerakan ikut waypoints, dan animasi Kerja/Berjalan/Rehat.
  */
 export class ChibiCharacter {
-  constructor(config, onStateChange) {
+  constructor(config, onStateChange, onSelect) {
     this.config = config;
     this.id = config.id;
     this.onStateChange = onStateChange;
+    this.onSelect = onSelect;
 
     this.targetMode = config.initialState; // 'work' | 'rest'
     this.activity = config.initialState; // 'work' | 'rest' | 'walking'
     this.waypoints = [];
-    this.walkSpeed = 2.65;
+    this.walkSpeed = 3.2;
     this.phaseOffset = Math.random() * Math.PI * 2;
     this.walkCycle = 0;
+
+    this.isSelected = false;
+    this.isHovered = false;
+    this.taskBadgeText = null;
+    this._bubbleTimer = null;
 
     this.group = new THREE.Group();
     this.group.name = `Character_${config.id}`;
@@ -235,11 +241,15 @@ export class ChibiCharacter {
     this.group.add(this.bodyRoot);
 
     this._buildMesh();
+    this._buildHitBox();
+    this._buildSelectionRing();
     this._buildNameLabel();
 
-    // Tag semua anak mesh dengan characterId (sedia untuk Raycaster Fasa 2)
+    // Tag semua anak mesh dengan characterId untuk Raycaster Fasa 2
     this.group.traverse((obj) => {
-      obj.userData.characterId = this.id;
+      if (obj !== this.selectionRing && obj !== this.selectionOuterRing) {
+        obj.userData.characterId = this.id;
+      }
     });
 
     // Letakkan pada kedudukan awal
@@ -350,28 +360,132 @@ export class ChibiCharacter {
     this.bodyRoot.add(this.leftLeg, this.rightLeg);
   }
 
+  _buildHitBox() {
+    // Silinder halimunan yang sedikit lebih besar supaya klik Raycaster mudah & tepat
+    const hitGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.48, 12);
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
+    this.hitMesh = new THREE.Mesh(hitGeo, hitMat);
+    this.hitMesh.position.y = 0.76;
+    this.hitMesh.userData.characterId = this.id;
+    this.bodyRoot.add(this.hitMesh);
+  }
+
+  _buildSelectionRing() {
+    const accent = new THREE.Color(this.config.accentColor);
+
+    const ringGeo = new THREE.RingGeometry(0.46, 0.57, 32);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: accent,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.selectionRing = new THREE.Mesh(ringGeo, ringMat);
+    this.selectionRing.rotation.x = -Math.PI / 2;
+    this.selectionRing.position.y = 0.03;
+    this.selectionRing.raycast = () => {};
+    this.group.add(this.selectionRing);
+
+    const outerGeo = new THREE.RingGeometry(0.58, 0.65, 32);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.selectionOuterRing = new THREE.Mesh(outerGeo, outerMat);
+    this.selectionOuterRing.rotation.x = -Math.PI / 2;
+    this.selectionOuterRing.position.y = 0.028;
+    this.selectionOuterRing.raycast = () => {};
+    this.group.add(this.selectionOuterRing);
+  }
+
   _buildNameLabel() {
-    const el = document.createElement('div');
+    const wrapper = document.createElement('div');
+    wrapper.className = 'character-tag-stack';
+
+    const bubble = document.createElement('div');
+    bubble.className = 'character-bubble';
+    bubble.hidden = true;
+    wrapper.appendChild(bubble);
+
+    const el = document.createElement('button');
+    el.type = 'button';
     el.className = 'character-label';
+    el.title = `Klik untuk buka panel tugas ${this.config.name}`;
     el.innerHTML = `
       <span class="label-dot" style="background:${this.config.accentColor}"></span>
       <span class="label-name">${this.config.name}</span>
       <span class="label-status"></span>
     `;
+    el.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (this.onSelect) this.onSelect(this);
+    });
+    wrapper.appendChild(el);
 
+    this.bubbleEl = bubble;
     this.labelEl = el;
     this.labelStatusEl = el.querySelector('.label-status');
 
-    const labelObj = new CSS2DObject(el);
-    labelObj.position.set(0, 1.66, 0);
+    const labelObj = new CSS2DObject(wrapper);
+    labelObj.position.set(0, 1.68, 0);
     this.bodyRoot.add(labelObj);
+  }
+
+  setSelected(selected) {
+    this.isSelected = Boolean(selected);
+    if (this.labelEl) {
+      this.labelEl.classList.toggle('is-selected', this.isSelected);
+    }
+  }
+
+  setHovered(hovered) {
+    this.isHovered = Boolean(hovered);
+    if (this.labelEl) {
+      this.labelEl.classList.toggle('is-hovered', this.isHovered);
+    }
+  }
+
+  setTaskBadge(text) {
+    this.taskBadgeText = text || null;
+    this._updateLabelUI();
+  }
+
+  showBubble(text, durationMs = 3400) {
+    if (!this.bubbleEl) return;
+    if (this._bubbleTimer) {
+      clearTimeout(this._bubbleTimer);
+      this._bubbleTimer = null;
+    }
+    this.bubbleEl.textContent = text;
+    this.bubbleEl.hidden = false;
+    this.bubbleEl.classList.remove('is-visible');
+    void this.bubbleEl.offsetWidth;
+    this.bubbleEl.classList.add('is-visible');
+
+    this._bubbleTimer = window.setTimeout(() => {
+      this.bubbleEl.classList.remove('is-visible');
+      this._bubbleTimer = window.setTimeout(() => {
+        this.bubbleEl.hidden = true;
+      }, 220);
+    }, durationMs);
   }
 
   _updateLabelUI() {
     if (!this.labelStatusEl) return;
 
-    this.labelEl.dataset.state = this.activity;
-    if (this.activity === 'work') {
+    this.labelEl.dataset.state = this.taskBadgeText ? 'task' : this.activity;
+    if (this.taskBadgeText) {
+      this.labelStatusEl.textContent = this.taskBadgeText;
+    } else if (this.activity === 'work') {
       this.labelStatusEl.textContent = 'Kerja';
     } else if (this.activity === 'rest') {
       this.labelStatusEl.textContent = 'Rehat';
@@ -453,6 +567,25 @@ export class ChibiCharacter {
   update(delta, elapsedTime) {
     const dt = Math.min(delta, 0.05);
     const t = elapsedTime + this.phaseOffset;
+
+    // Animasi gelang pilihan / hover di lantai bawah karakter
+    if (this.selectionRing && this.selectionOuterRing) {
+      const targetOpacity = this.isSelected ? 0.88 : this.isHovered ? 0.45 : 0;
+      const targetOuter = this.isSelected ? 0.38 : this.isHovered ? 0.16 : 0;
+      this.selectionRing.material.opacity = THREE.MathUtils.lerp(
+        this.selectionRing.material.opacity,
+        targetOpacity,
+        dt * 12
+      );
+      this.selectionOuterRing.material.opacity = THREE.MathUtils.lerp(
+        this.selectionOuterRing.material.opacity,
+        targetOuter,
+        dt * 12
+      );
+      const pulse = this.isSelected ? 1 + Math.sin(elapsedTime * 4.5) * 0.06 : 1;
+      this.selectionRing.scale.setScalar(pulse);
+      this.selectionOuterRing.scale.setScalar(pulse * 1.04);
+    }
 
     if (this.activity === 'walking' && this.waypoints.length > 0) {
       const nextPt = this.waypoints[0];

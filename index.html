@@ -14,7 +14,7 @@
         <span class="brand-dot"></span>
         <div>
           <h1>AI-OFFICE</h1>
-          <p>Simulasi Pejabat 3D · Fasa 1</p>
+          <p>Simulasi Pejabat 3D · Fasa 2</p>
         </div>
       </header>
 
@@ -23,7 +23,7 @@
         <div class="panel-header">
           <div>
             <h2>Status Pasukan</h2>
-            <span class="panel-subtitle">Tukar mod Kerja &amp; Rehat</span>
+            <span class="panel-subtitle">Klik staf atau tukar Kerja/Rehat</span>
           </div>
           <button
             id="btn-reset-camera"
@@ -48,11 +48,93 @@
         </div>
       </aside>
 
+      <!-- Panel Sisi (Sidebar) Tugas Staf Fasa 2 -->
+      <aside
+        id="staff-sidebar"
+        class="staff-sidebar"
+        aria-label="Panel Tugas Staf"
+        aria-hidden="true"
+      >
+        <div class="sidebar-header">
+          <div class="sidebar-identity">
+            <div id="sidebar-avatar" class="sidebar-avatar">A</div>
+            <div class="sidebar-title-group">
+              <h2 id="sidebar-staff-name">Nama Staf</h2>
+              <p id="sidebar-staff-role" class="sidebar-role">Peranan</p>
+            </div>
+          </div>
+          <button
+            id="btn-close-sidebar"
+            class="sidebar-close-btn"
+            type="button"
+            title="Tutup panel (Esc)"
+            aria-label="Tutup panel tugas"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="sidebar-section status-card">
+          <div class="status-row">
+            <span class="section-label">Status Semasa</span>
+            <span id="sidebar-status-badge" class="sidebar-status-pill" data-mode="rest">
+              <span class="status-dot"></span>
+              <span id="sidebar-status-text">Rehat</span>
+            </span>
+          </div>
+          <p id="sidebar-activity-detail" class="status-detail">
+            Sedang berehat di sofa.
+          </p>
+        </div>
+
+        <form id="sidebar-task-form" class="sidebar-section task-form" novalidate>
+          <label for="sidebar-task-input" class="section-label">
+            Arahan Tugas
+          </label>
+          <div id="sidebar-quick-prompts" class="quick-prompts"></div>
+          <textarea
+            id="sidebar-task-input"
+            class="task-textarea"
+            rows="3"
+            placeholder="Taip arahan tugas untuk staf ini..."
+          ></textarea>
+          <p id="sidebar-form-error" class="form-error" hidden></p>
+          <button id="btn-send-task" class="send-task-btn" type="submit">
+            <span class="send-btn-text">Hantar Tugas</span>
+          </button>
+        </form>
+
+        <div id="sidebar-progress-card" class="sidebar-section progress-card" hidden>
+          <div class="progress-header">
+            <span class="progress-spinner" aria-hidden="true"></span>
+            <span id="sidebar-progress-label">Menuju ke meja kerja...</span>
+          </div>
+          <div class="progress-track">
+            <div id="sidebar-progress-bar" class="progress-bar"></div>
+          </div>
+        </div>
+
+        <div class="sidebar-section reply-section">
+          <div class="reply-section-header">
+            <span class="section-label">Jawapan &amp; Log Tugas</span>
+            <span id="sidebar-reply-count" class="reply-count">0</span>
+          </div>
+          <div id="sidebar-reply-list" class="reply-list">
+            <div class="reply-empty">
+              Belum ada tugas dihantar. Taip arahan di atas dan tekan
+              <strong>Hantar Tugas</strong> untuk mula simulasi.
+            </div>
+          </div>
+        </div>
+      </aside>
+
       <!-- Petunjuk Kamera Ringkas -->
       <div class="camera-hint">
         <span>Seret: Putar</span>
         <span class="sep">·</span>
         <span>Skrol: Zum</span>
+        <span class="sep">·</span>
+        <span>Klik Staf: Buka Panel</span>
       </div>
     </div>
 
