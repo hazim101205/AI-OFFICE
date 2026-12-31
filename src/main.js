@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import './style.css';
-import { CHARACTER_CONFIGS } from './scene/config.js';
+import { CHARACTER_CONFIGS, ROOM_VIEWS } from './scene/config.js';
 import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter } from './scene/character.js';
@@ -73,9 +73,10 @@ function createSafeWebGLRenderer() {
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdce7f3);
 
-// 2. Kamera Isometrik Sejati (OrthographicCamera)
-const DEFAULT_CAM_POS = new THREE.Vector3(15, 12.6, 15);
-const DEFAULT_TARGET = new THREE.Vector3(-0.35, 0.75, -0.25);
+// 2. Kamera Isometrik Sejati (OrthographicCamera) untuk Ibu Pejabat 5-Bilik (20x15)
+const ISO_OFFSET = new THREE.Vector3(21, 18.2, 21);
+const DEFAULT_TARGET = new THREE.Vector3(0, 0.7, 0.1);
+const DEFAULT_CAM_POS = DEFAULT_TARGET.clone().add(ISO_OFFSET);
 
 function getViewportSize() {
   const w = container.clientWidth || window.innerWidth;
@@ -84,9 +85,9 @@ function getViewportSize() {
 }
 
 function getFrustumSize(currentAspect) {
-  // Pastikan lebar bilik pejabat isometrik muat kemas pada skrin telefon potret
-  const minHorizontalSpan = currentAspect < 0.85 ? 16.2 : 14.2;
-  const baseFrustum = currentAspect < 1.25 ? 16.4 : 14.2;
+  // Pastikan kesemua 5 bilik + lounge tengah muat dengan kemas pada desktop & telefon iOS
+  const minHorizontalSpan = currentAspect < 0.85 ? 26.5 : 23.8;
+  const baseFrustum = currentAspect < 1.25 ? 24.5 : 20.8;
   return Math.max(baseFrustum, minHorizontalSpan / Math.max(currentAspect, 0.38));
 }
 
@@ -99,7 +100,7 @@ const camera = new THREE.OrthographicCamera(
   initialFrustum / 2,
   -initialFrustum / 2,
   0.1,
-  100
+  140
 );
 camera.position.copy(DEFAULT_CAM_POS);
 camera.lookAt(DEFAULT_TARGET);
@@ -157,42 +158,48 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.copy(DEFAULT_TARGET);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
-controls.enablePan = false;
-controls.minZoom = 0.6;
-controls.maxZoom = 2.0;
+controls.enablePan = true;
+controls.screenSpacePanning = false;
+controls.minZoom = 0.65;
+controls.maxZoom = 2.6;
 controls.minPolarAngle = Math.PI / 5.5;
 controls.maxPolarAngle = Math.PI / 2.35;
-controls.minAzimuthAngle = 0.15;
-controls.maxAzimuthAngle = Math.PI / 2 - 0.15;
+controls.minAzimuthAngle = 0.12;
+controls.maxAzimuthAngle = Math.PI / 2 - 0.12;
 controls.update();
 
-// 6. Pencahayaan Pejabat Hangat & Seimbang
-const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.95);
-hemiLight.position.set(0, 12, 0);
+// 6. Pencahayaan Ibu Pejabat Cerah, Minimalis & Seimbang
+const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xdbe4ef, 1.02);
+hemiLight.position.set(0, 18, 0);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
-sunLight.position.set(9, 15, 8);
+const sunLight = new THREE.DirectionalLight(0xfffaf0, 1.32);
+sunLight.position.set(13, 22, 12);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.width = 1024;
-sunLight.shadow.mapSize.height = 1024;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 40;
-sunLight.shadow.camera.left = -10;
-sunLight.shadow.camera.right = 10;
-sunLight.shadow.camera.top = 10;
-sunLight.shadow.camera.bottom = -10;
-sunLight.shadow.bias = -0.0006;
+sunLight.shadow.camera.far = 60;
+sunLight.shadow.camera.left = -16;
+sunLight.shadow.camera.right = 16;
+sunLight.shadow.camera.top = 14;
+sunLight.shadow.camera.bottom = -14;
+sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-// Cahaya pengisi lembut dari tingkap
-const windowFillLight = new THREE.PointLight(0xbae6fd, 0.55, 11);
-windowFillLight.position.set(-2.2, 2.5, -3.2);
-scene.add(windowFillLight);
+// Cahaya pengisi lembut di zon belajar pastel (Bilik 3)
+const studyFillLight = new THREE.PointLight(0xfce7f3, 0.5, 11);
+studyFillLight.position.set(7.2, 2.8, -5.2);
+scene.add(studyFillLight);
 
-// Cahaya hangat berhampiran lampu lantai sofa
-const loungeLight = new THREE.PointLight(0xfde68a, 0.65, 8);
-loungeLight.position.set(-4.6, 2.1, 3.8);
+// Cahaya studio cerah di Bilik 4 (Ring Light / Softbox)
+const studioFillLight = new THREE.PointLight(0xe0f2fe, 0.6, 10);
+studioFillLight.position.set(-6.8, 2.6, 5.2);
+scene.add(studioFillLight);
+
+// Cahaya hangat berhampiran Lounge Tengah
+const loungeLight = new THREE.PointLight(0xfde68a, 0.55, 10);
+loungeLight.position.set(-2.4, 2.3, 3.6);
 scene.add(loungeLight);
 
 // 7. Bina Bilik Pejabat & Perabot
@@ -202,7 +209,7 @@ scene.add(officeRoom.group);
 const furniture = buildFurniture();
 scene.add(furniture.group);
 
-// 8. Bina 3 Karakter Chibi, Panel Status & Panel Sisi Tugas (Fasa 3 — Gemini AI)
+// 8. Bina 5 Karakter Chibi, Panel Status, Bar Bilik & Panel Sisi Tugas (Fasa 5)
 const MIN_DESK_WORK_MS = 450;
 const controlsContainer = document.getElementById('character-controls');
 const buttonsById = new Map();
@@ -528,13 +535,75 @@ document.getElementById('btn-all-rest').addEventListener('click', () => {
   });
 });
 
-// Butang set semula sudut kamera isometrik
+// Butang set semula sudut kamera isometrik & Sistem Fokus Kamera Bilik Lancar (Fasa 5)
+const roomNavBarEl = document.getElementById('room-nav-bar');
+const roomButtonsById = new Map();
+let activeRoomViewId = 'all';
+
+const cameraTransition = {
+  active: false,
+  target: DEFAULT_TARGET.clone(),
+  position: DEFAULT_CAM_POS.clone(),
+  zoom: 1.0,
+};
+
+function updateRoomNavActiveState(roomId) {
+  activeRoomViewId = roomId;
+  for (const [id, btn] of roomButtonsById.entries()) {
+    const isCurrent = id === roomId;
+    btn.classList.toggle('is-active', isCurrent);
+    btn.setAttribute('aria-pressed', String(isCurrent));
+  }
+}
+
+function focusRoomView(roomId) {
+  const view = ROOM_VIEWS.find((v) => v.id === roomId) || ROOM_VIEWS[0];
+  if (!view) return;
+
+  const isCompactViewport = window.innerWidth <= 640;
+  const targetVec = new THREE.Vector3(view.target.x, view.target.y, view.target.z);
+
+  // Kekalkan sudut orientasi isometrik semasa (atau set semula jika 'Semua Bilik')
+  const offset =
+    view.id === 'all'
+      ? ISO_OFFSET.clone()
+      : camera.position.clone().sub(controls.target).normalize().multiplyScalar(ISO_OFFSET.length());
+
+  cameraTransition.target.copy(targetVec);
+  cameraTransition.position.copy(targetVec).add(offset);
+  cameraTransition.zoom = isCompactViewport ? view.mobileZoom : view.zoom;
+  cameraTransition.active = true;
+
+  updateRoomNavActiveState(view.id);
+}
+
+if (roomNavBarEl) {
+  ROOM_VIEWS.forEach((view) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'room-nav-btn';
+    btn.dataset.roomId = view.id;
+    btn.title = `Fokus kamera ke ${view.label}`;
+    btn.innerHTML = `
+      <span class="room-nav-dot" style="background:${view.accentColor}"></span>
+      <span class="room-nav-label">${view.shortLabel}</span>
+    `;
+    btn.addEventListener('click', () => {
+      focusRoomView(view.id);
+    });
+    roomNavBarEl.appendChild(btn);
+    roomButtonsById.set(view.id, btn);
+  });
+  updateRoomNavActiveState('all');
+}
+
+// Hentikan animasi kamera automatik apabila pengguna menggerakkan/zum kamera secara manual
+controls.addEventListener('start', () => {
+  cameraTransition.active = false;
+});
+
 document.getElementById('btn-reset-camera').addEventListener('click', () => {
-  camera.position.copy(DEFAULT_CAM_POS);
-  camera.zoom = 1;
-  camera.updateProjectionMatrix();
-  controls.target.copy(DEFAULT_TARGET);
-  controls.update();
+  focusRoomView('all');
 });
 
 // Butang minimumkan / kembangkan panel status pada skrin telefon
@@ -689,6 +758,32 @@ function animate() {
       }
     }
   }
+
+  // Peluncuran kamera isometrik lancar (smooth pan & zoom) untuk Bar Navigasi Bilik
+  if (cameraTransition.active) {
+    const smoothAlpha = 1 - Math.exp(-Math.min(delta, 0.05) * 7.5);
+    controls.target.lerp(cameraTransition.target, smoothAlpha);
+    camera.position.lerp(cameraTransition.position, smoothAlpha);
+    camera.zoom = THREE.MathUtils.lerp(camera.zoom, cameraTransition.zoom, smoothAlpha);
+    camera.updateProjectionMatrix();
+
+    const posDone = camera.position.distanceTo(cameraTransition.position) < 0.03;
+    const tgtDone = controls.target.distanceTo(cameraTransition.target) < 0.02;
+    const zoomDone = Math.abs(camera.zoom - cameraTransition.zoom) < 0.005;
+
+    if (posDone && tgtDone && zoomDone) {
+      controls.target.copy(cameraTransition.target);
+      camera.position.copy(cameraTransition.position);
+      camera.zoom = cameraTransition.zoom;
+      camera.updateProjectionMatrix();
+      cameraTransition.active = false;
+    }
+  }
+
+  // Hadkan target pan agar pejabat sentiasa kekal dalam pandangan
+  controls.target.x = THREE.MathUtils.clamp(controls.target.x, -10.5, 10.5);
+  controls.target.z = THREE.MathUtils.clamp(controls.target.z, -8.0, 8.0);
+  controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0.2, 2.2);
 
   controls.update();
   renderer.render(scene, camera);
