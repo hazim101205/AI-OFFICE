@@ -43,7 +43,7 @@ export const ROOM_VIEWS = [
     id: 'personal',
     label: 'Peribadi & Pengajian',
     shortLabel: 'Personal',
-    accentColor: '#ec4899',
+    accentColor: '#6E9C82',
     target: { x: 6.7, y: 0.75, z: -4.4 },
     zoom: 1.95,
     mobileZoom: 1.75,
@@ -154,8 +154,8 @@ export const CHARACTER_CONFIGS = [
     restSeat: { x: -0.35, z: 2.72, rotY: 0 },
     // Laluan dari kerusi meja Bilik 2 -> Pintu Tengah Bilik 2 -> Lorong Utama -> Sofa L Tengah
     workToRestWaypoints: [
-      { x: 1.15, z: -5.45 },
-      { x: 1.15, z: -2.8 },
+      { x: 1.38, z: -5.45 },
+      { x: 1.38, z: -2.8 },
       { x: 0.0, z: -1.2 },
       { x: 0.0, z: 0.0 },
       { x: 2.25, z: 0.0 },
@@ -174,8 +174,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://drive.google.com/drive/folders/1yMMPIs3UWDzHYlqQSW06lxiggr80ORIZ',
     deskStyle: 'personal',
-    accentColor: '#ec4899',
-    shirtColor: 0xf472b6,
+    accentColor: '#6E9C82',
+    shirtColor: 0x6e9c82,
     pantsColor: 0x475569,
     hairColor: 0x3b2320,
     skinColor: 0xffd7ba,
@@ -295,4 +295,208 @@ export const LOUNGE_CONFIG = {
   centerZ: 4.35,
   rugWidth: 6.3,
   rugDepth: 5.4,
+};
+
+/**
+ * Palet Minimalis Premium Pastel Lembut untuk Bilik 3 (Personal).
+ */
+export const PERSONAL_PALETTE = {
+  sage: 0x6e9c82,
+  sageHex: '#6E9C82',
+  sageDark: 0x3f5d4d,
+  sageSoft: 0xcfe0d6,
+  cream: 0xf5efe6,
+  creamHex: '#F5EFE6',
+  oak: 0xd8b892,
+  oakHex: '#D8B892',
+  gold: 0xd4af37,
+  goldHex: '#D4AF37',
+};
+
+/**
+ * Titik minat / aktiviti autonomi semasa Rehat (selamat melalui sistem waypoints lorong utama).
+ * Setiap titik mempunyai `corridorPath` bermula dari lorong utama (z = 0.0) hingga ke lokasi berdiri.
+ */
+export const COMMON_ACTIVITY_SPOTS = [
+  {
+    id: 'lounge_water_cooler',
+    label: 'Rehat · Minum Air',
+    walkLabel: 'Ke Dispenser',
+    sidebarDetail: 'Sedang berehat — mengambil air di dispenser lounge.',
+    walkDetail: 'Sedang berjalan ke dispenser air di lounge...',
+    pose: 'drink',
+    position: { x: 2.15, z: 5.45, rotY: Math.PI / 2 },
+    corridorPath: [
+      { x: 2.25, z: 0.0 },
+      { x: 2.25, z: 3.75 },
+      { x: 2.15, z: 5.45 },
+    ],
+  },
+];
+
+export const ROOM_ACTIVITY_SPOTS = {
+  aiman: [
+    {
+      id: 'srm_org_board',
+      label: 'Rehat · Carta SRM',
+      walkLabel: 'Ke Carta SRM',
+      sidebarDetail: 'Sedang berehat — meninjau papan carta organisasi SRM.',
+      walkDetail: 'Sedang berjalan meninjau papan carta organisasi SRM...',
+      pose: 'inspect',
+      position: { x: -6.7, z: -6.55, rotY: Math.PI },
+      corridorPath: [
+        { x: -4.4, z: 0.0 },
+        { x: -4.4, z: -1.2 },
+        { x: -4.6, z: -6.55 },
+        { x: -6.7, z: -6.55 },
+      ],
+    },
+    {
+      id: 'srm_file_cabinet',
+      label: 'Rehat · Fail SRM',
+      walkLabel: 'Ke Kabinet Fail',
+      sidebarDetail: 'Sedang berehat — menyemak kabinet fail rasmi SRM.',
+      walkDetail: 'Sedang berjalan ke kabinet fail rasmi SRM...',
+      pose: 'inspect',
+      position: { x: -8.35, z: -4.75, rotY: -Math.PI / 2 },
+      corridorPath: [
+        { x: -4.4, z: 0.0 },
+        { x: -4.4, z: -1.2 },
+        { x: -4.6, z: -2.7 },
+        { x: -8.35, z: -2.7 },
+        { x: -8.35, z: -4.75 },
+      ],
+    },
+  ],
+  haziq: [
+    {
+      id: 'sjk_gantt_board',
+      label: 'Rehat · Semak Gantt',
+      walkLabel: 'Ke Carta Gantt',
+      sidebarDetail: 'Sedang berehat — menyemak papan putih Carta Gantt SJK 2.0.',
+      walkDetail: 'Sedang berjalan menyemak Carta Gantt SJK 2.0...',
+      pose: 'inspect',
+      position: { x: -0.1, z: -6.55, rotY: Math.PI },
+      corridorPath: [
+        { x: 0.0, z: 0.0 },
+        { x: 0.0, z: -1.2 },
+        { x: 1.38, z: -2.8 },
+        { x: 1.38, z: -6.55 },
+        { x: -0.1, z: -6.55 },
+      ],
+    },
+    {
+      id: 'sjk_logistics_table',
+      label: 'Rehat · Logistik SJK',
+      walkLabel: 'Ke Meja SJK',
+      sidebarDetail: 'Sedang berehat — meneliti kotak fail & logistik SJK 2.0.',
+      walkDetail: 'Sedang berjalan ke meja logistik SJK 2.0...',
+      pose: 'inspect',
+      position: { x: 2.45, z: -4.85, rotY: Math.PI },
+      corridorPath: [
+        { x: 0.0, z: 0.0 },
+        { x: 0.0, z: -1.2 },
+        { x: 1.38, z: -2.8 },
+        { x: 2.45, z: -4.85 },
+      ],
+    },
+  ],
+  aina: [
+    {
+      id: 'personal_display_shelf',
+      label: 'Rehat · Rak Koleksi',
+      walkLabel: 'Ke Rak Koleksi',
+      sidebarDetail: 'Sedang berehat — melihat rak pameran buku, manga & LEGO.',
+      walkDetail: 'Sedang berjalan ke rak pameran koleksi Personal...',
+      pose: 'inspect',
+      position: { x: 8.38, z: -5.1, rotY: Math.PI / 2 },
+      corridorPath: [
+        { x: 4.5, z: 0.0 },
+        { x: 4.5, z: -1.2 },
+        { x: 4.6, z: -2.85 },
+        { x: 8.38, z: -2.85 },
+        { x: 8.38, z: -5.1 },
+      ],
+    },
+    {
+      id: 'personal_schedule_board',
+      label: 'Rehat · Semak Jadual',
+      walkLabel: 'Ke Papan Jadual',
+      sidebarDetail: 'Sedang berehat — menyemak papan jadual mingguan Personal.',
+      walkDetail: 'Sedang berjalan ke papan jadual Personal...',
+      pose: 'inspect',
+      position: { x: 5.35, z: -6.55, rotY: Math.PI },
+      corridorPath: [
+        { x: 4.5, z: 0.0 },
+        { x: 4.5, z: -1.2 },
+        { x: 4.6, z: -6.55 },
+        { x: 5.35, z: -6.55 },
+      ],
+    },
+  ],
+  lina: [
+    {
+      id: 'studio_ring_light',
+      label: 'Rehat · Tinjau Studio',
+      walkLabel: 'Ke Ring Light',
+      sidebarDetail: 'Sedang berehat — memeriksa pencahayaan ring light Studio.',
+      walkDetail: 'Sedang berjalan memeriksa ring light di Studio...',
+      pose: 'inspect',
+      position: { x: -4.65, z: 4.95, rotY: -0.55 },
+      corridorPath: [
+        { x: -4.7, z: 0.0 },
+        { x: -4.7, z: 1.2 },
+        { x: -4.65, z: 4.95 },
+      ],
+    },
+    {
+      id: 'studio_tripod',
+      label: 'Rehat · Semak Tripod',
+      walkLabel: 'Ke Tripod',
+      sidebarDetail: 'Sedang berehat — melaras sudut tripod kamera di Studio.',
+      walkDetail: 'Sedang berjalan ke tripod kamera di Studio...',
+      pose: 'inspect',
+      position: { x: -6.05, z: 6.55, rotY: -1.69 },
+      corridorPath: [
+        { x: -4.7, z: 0.0 },
+        { x: -4.7, z: 1.2 },
+        { x: -4.45, z: 4.95 },
+        { x: -4.45, z: 6.55 },
+        { x: -6.05, z: 6.55 },
+      ],
+    },
+  ],
+  mira: [
+    {
+      id: 'archive_preview_screen',
+      label: 'Rehat · Tonton Skrin',
+      walkLabel: 'Ke Skrin Media',
+      sidebarDetail: 'Sedang berehat — menonton pratonton pada skrin besar Media.',
+      walkDetail: 'Sedang berjalan ke skrin tontonan besar Arkib Media...',
+      pose: 'inspect',
+      position: { x: 8.05, z: 2.95, rotY: Math.PI },
+      corridorPath: [
+        { x: 4.7, z: 0.0 },
+        { x: 4.7, z: 1.2 },
+        { x: 5.1, z: 2.85 },
+        { x: 8.05, z: 2.95 },
+      ],
+    },
+    {
+      id: 'archive_storage_rack',
+      label: 'Rehat · Semak Arkib',
+      walkLabel: 'Ke Rak Arkib',
+      sidebarDetail: 'Sedang berehat — menyemak susunan rak arkib media.',
+      walkDetail: 'Sedang berjalan ke rak arkib media...',
+      pose: 'inspect',
+      position: { x: 8.55, z: 4.95, rotY: Math.PI / 2 },
+      corridorPath: [
+        { x: 4.7, z: 0.0 },
+        { x: 4.7, z: 1.2 },
+        { x: 5.1, z: 2.85 },
+        { x: 8.55, z: 2.85 },
+        { x: 8.55, z: 4.95 },
+      ],
+    },
+  ],
 };

@@ -500,9 +500,18 @@ button {
   color: #fde68a;
 }
 
+.character-label[data-state='idle_activity'] .label-status {
+  background: rgba(110, 156, 130, 0.28);
+  color: #d1fae5;
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+
 .character-label[data-state='walking'] .label-status {
   background: rgba(56, 189, 248, 0.25);
   color: #7dd3fc;
+  text-transform: none;
+  letter-spacing: 0.01em;
 }
 
 .character-label[data-state='task'] .label-status {

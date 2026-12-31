@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROOM } from './config.js';
+import { ROOM, PERSONAL_PALETTE } from './config.js';
 
 /**
  * Membina lapisan papan lantai kayu cerah minimalis merentasi keseluruhan ibu pejabat.
@@ -524,50 +524,109 @@ function createGanttKanbanBoard() {
 }
 
 /**
- * BILIK 3 (Peribadi & Pengajian): Papan Jadual Dinding Pastel (Calendar & Tasks).
+ * BILIK 3 (Peribadi & Pengajian): Papan Jadual Bingkai Kayu Oak (Minimalis Sage, Krim & Emas).
  */
-function createPastelScheduleBoard() {
+function createPersonalScheduleBoard() {
   const group = new THREE.Group();
 
+  // Bingkai kayu oak cerah
+  const oakFrameMat = new THREE.MeshStandardMaterial({
+    color: PERSONAL_PALETTE.oak,
+    roughness: 0.56,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: PERSONAL_PALETTE.gold,
+    roughness: 0.3,
+    metalness: 0.65,
+  });
+
   const frame = new THREE.Mesh(
-    new THREE.BoxGeometry(2.45, 1.55, 0.06),
-    new THREE.MeshStandardMaterial({ color: 0xe9d5ff, roughness: 0.55 })
+    new THREE.BoxGeometry(2.52, 1.6, 0.075),
+    oakFrameMat
   );
   frame.castShadow = true;
   group.add(frame);
 
-  const surface = new THREE.Mesh(
-    new THREE.BoxGeometry(2.3, 1.4, 0.07),
-    new THREE.MeshStandardMaterial({ color: 0xfffbfe, roughness: 0.45 })
+  // Garis trim emas halus di sekeliling papan
+  const innerGoldTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(2.36, 1.44, 0.078),
+    goldMat
   );
-  surface.position.z = 0.01;
+  innerGoldTrim.position.z = 0.004;
+  group.add(innerGoldTrim);
+
+  // Permukaan papan krim lembut
+  const surface = new THREE.Mesh(
+    new THREE.BoxGeometry(2.3, 1.38, 0.082),
+    new THREE.MeshStandardMaterial({
+      color: PERSONAL_PALETTE.cream,
+      roughness: 0.5,
+    })
+  );
+  surface.position.z = 0.008;
   group.add(surface);
 
-  // Header pastel merah jambu lembut
+  // Header Hijau Sage
   const header = new THREE.Mesh(
     new THREE.BoxGeometry(2.12, 0.16, 0.015),
-    new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.5 })
+    new THREE.MeshStandardMaterial({
+      color: PERSONAL_PALETTE.sage,
+      roughness: 0.48,
+    })
   );
-  header.position.set(0, 0.54, 0.05);
+  header.position.set(0, 0.53, 0.055);
   group.add(header);
 
-  // Grid jadual mingguan pastel (5 lajur × 3 baris)
-  const pastelPalette = [
-    0xfce7f3, 0xe0e7ff, 0xd1fae5, 0xfef3c7, 0xf3e8ff,
+  // Aksen jalur emas kecil pada header
+  const headerGoldAccent = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.025, 0.018),
+    goldMat
+  );
+  headerGoldAccent.position.set(-0.74, 0.53, 0.058);
+  group.add(headerGoldAccent);
+
+  // Grid jadual mingguan pastel lembut tanpa merah jambu (sage, krim, oak lembut, emas cair)
+  const minimalPalette = [
+    0xd8e6dd, // sage pudar
+    0xefe7da, // krim hangat
+    0xe8d8c3, // oak lembut
+    0xc4d8cb, // sage sederhana
+    0xf2e7c9, // krim keemasan
   ];
   for (let col = 0; col < 5; col++) {
     for (let row = 0; row < 3; row++) {
       const cell = new THREE.Mesh(
         new THREE.BoxGeometry(0.36, 0.25, 0.014),
         new THREE.MeshStandardMaterial({
-          color: pastelPalette[(col + row) % pastelPalette.length],
+          color: minimalPalette[(col + row) % minimalPalette.length],
           roughness: 0.72,
         })
       );
-      cell.position.set(-0.84 + col * 0.42, 0.22 - row * 0.34, 0.05);
+      const cx = -0.84 + col * 0.42;
+      const cy = 0.21 - row * 0.34;
+      cell.position.set(cx, cy, 0.055);
       group.add(cell);
+
+      // Pin emas kecil pada kad terpilih
+      if ((col + row) % 3 === 0) {
+        const pin = new THREE.Mesh(
+          new THREE.SphereGeometry(0.018, 8, 8),
+          goldMat
+        );
+        pin.position.set(cx, cy + 0.09, 0.068);
+        group.add(pin);
+      }
     }
   }
+
+  // Rak penanda kayu nipis di bawah papan
+  const woodTray = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 0.045, 0.13),
+    oakFrameMat
+  );
+  woodTray.position.set(0, -0.81, 0.07);
+  woodTray.castShadow = true;
+  group.add(woodTray);
 
   return group;
 }
@@ -738,8 +797,17 @@ export function buildOfficeRoom() {
   roomGroup.add(createZoneFloorInlay(-6.7, -4.35, 6.2, 5.8, 0xeff6ff, 0xdbeafe));
   // Bilik 2 — Operasi SJK 2.0 (kuning hangat cerah)
   roomGroup.add(createZoneFloorInlay(0.0, -4.35, 6.3, 5.8, 0xfffbeb, 0xfef3c7));
-  // Bilik 3 — Peribadi & Pengajian (pastel merah jambu & lavender lembut)
-  roomGroup.add(createZoneFloorInlay(6.7, -4.35, 6.2, 5.8, 0xfdf2f8, 0xfbcfe8));
+  // Bilik 3 — Peribadi & Pengajian (palet minimalis krim & hijau sage lembut)
+  roomGroup.add(
+    createZoneFloorInlay(
+      6.7,
+      -4.35,
+      6.2,
+      5.8,
+      PERSONAL_PALETTE.cream,
+      PERSONAL_PALETTE.sageSoft
+    )
+  );
   // Bilik 4 — Studio Kandungan (pudina lembut / studio cerah)
   roomGroup.add(createZoneFloorInlay(-6.8, 4.35, 6.0, 5.8, 0xecfdf5, 0xd1fae5));
   // Bilik 5 — Suntingan & Arkib Media (ungu lavender lembut)
@@ -791,14 +859,28 @@ export function buildOfficeRoom() {
   leftWall.castShadow = true;
   roomGroup.add(leftWall);
 
-  // Dinding aksen pastel lembut di bahagian belakang Bilik 3 (Peribadi & Pengajian)
-  const pastelAccentWall = new THREE.Mesh(
+  // Dinding aksen krim hangat minimalis di bahagian belakang Bilik 3 (Peribadi & Pengajian)
+  const personalAccentWall = new THREE.Mesh(
     new THREE.BoxGeometry(6.5, wallHeight - 0.2, 0.03),
-    new THREE.MeshStandardMaterial({ color: 0xfdf2f8, roughness: 0.88 })
+    new THREE.MeshStandardMaterial({
+      color: PERSONAL_PALETTE.cream,
+      roughness: 0.88,
+    })
   );
-  pastelAccentWall.position.set(6.7, wallHeight / 2 + 0.08, -halfD + 0.015);
-  pastelAccentWall.receiveShadow = true;
-  roomGroup.add(pastelAccentWall);
+  personalAccentWall.position.set(6.7, wallHeight / 2 + 0.08, -halfD + 0.015);
+  personalAccentWall.receiveShadow = true;
+  roomGroup.add(personalAccentWall);
+
+  // Jalur kayu oak minimalis mendatar halus di dinding belakang Bilik 3
+  const personalWallTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(6.5, 0.07, 0.045),
+    new THREE.MeshStandardMaterial({
+      color: PERSONAL_PALETTE.oak,
+      roughness: 0.62,
+    })
+  );
+  personalWallTrim.position.set(6.7, 1.15, -halfD + 0.025);
+  roomGroup.add(personalWallTrim);
 
   // Baseboard minimalis pada dinding luar
   const trimMat = new THREE.MeshStandardMaterial({
@@ -824,8 +906,8 @@ export function buildOfficeRoom() {
   const partitions = [
     // Pemisah menegak antara Bilik 1 (SRM) dan Bilik 2 (SJK 2.0)
     { x1: -3.4, z1: -7.5, x2: -3.4, z2: -1.2, accentColor: 0x3b82f6 },
-    // Pemisah menegak antara Bilik 2 (SJK 2.0) dan Bilik 3 (Personal)
-    { x1: 3.4, z1: -7.5, x2: 3.4, z2: -1.2, accentColor: 0xf472b6 },
+    // Pemisah menegak antara Bilik 2 (SJK 2.0) dan Bilik 3 (Personal) — Hijau Sage
+    { x1: 3.4, z1: -7.5, x2: 3.4, z2: -1.2, accentColor: PERSONAL_PALETTE.sage },
 
     // Dinding kaca depan Bilik 1 (pintu terbuka di x = -5.4 .. -3.4)
     { x1: -10.0, z1: -1.2, x2: -5.4, z2: -1.2, accentColor: 0x2563eb },
@@ -834,8 +916,8 @@ export function buildOfficeRoom() {
     { x1: -3.4, z1: -1.2, x2: -1.1, z2: -1.2, accentColor: 0xf59e0b },
     { x1: 1.1, z1: -1.2, x2: 3.4, z2: -1.2, accentColor: 0xf59e0b },
 
-    // Dinding kaca depan Bilik 3 (pintu terbuka di x = +3.4 .. +5.6)
-    { x1: 5.6, z1: -1.2, x2: 10.0, z2: -1.2, accentColor: 0xec4899 },
+    // Dinding kaca depan Bilik 3 (pintu terbuka di x = +3.4 .. +5.6) — Hijau Sage
+    { x1: 5.6, z1: -1.2, x2: 10.0, z2: -1.2, accentColor: PERSONAL_PALETTE.sage },
 
     // Dinding kaca belakang & sisi Bilik 4 — Studio Kandungan (pintu terbuka x = -5.8 .. -3.6)
     { x1: -10.0, z1: 1.2, x2: -5.8, z2: 1.2, accentColor: 0x10b981 },
@@ -869,8 +951,8 @@ export function buildOfficeRoom() {
   clock.group.position.set(2.55, 3.45, -halfD + 0.04);
   roomGroup.add(clock.group);
 
-  // Bilik 3 — Peribadi & Pengajian: Papan Jadual Pastel + Tingkap Cerah
-  const scheduleBoard = createPastelScheduleBoard();
+  // Bilik 3 — Peribadi & Pengajian: Papan Jadual Bingkai Kayu + Tingkap Cerah
+  const scheduleBoard = createPersonalScheduleBoard();
   scheduleBoard.position.set(5.35, 2.25, -halfD + 0.04);
   roomGroup.add(scheduleBoard);
 
@@ -887,7 +969,7 @@ export function buildOfficeRoom() {
   const plants = [
     { x: -9.35, z: -6.85, scale: 0.95, pot: 0xd98a6c },
     { x: -2.8, z: -6.85, scale: 0.85, pot: 0xc28b69 },
-    { x: 9.35, z: -1.8, scale: 0.82, pot: 0xf4a9c4 },
+    { x: 9.35, z: -1.8, scale: 0.82, pot: PERSONAL_PALETTE.oak },
     { x: -9.35, z: 0.0, scale: 0.85, pot: 0x86c5a3 },
     { x: 9.35, z: 0.0, scale: 0.85, pot: 0xa78bfa },
     // Pokok hiasan Lounge Tengah

@@ -223,6 +223,8 @@ export class StaffSidebar {
     } else if (taskState && taskState.phase === 'working') {
       this.activityDetailEl.textContent =
         'Sedang memproses arahan bersama Gemini AI di meja kerja...';
+    } else if (typeof character.getActivityDescription === 'function') {
+      this.activityDetailEl.textContent = character.getActivityDescription();
     } else if (character.activity === 'walking') {
       this.activityDetailEl.textContent =
         character.targetMode === 'work'
