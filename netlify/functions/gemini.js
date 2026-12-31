@@ -1,13 +1,22 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MAX_TOOL_TURNS = 6;
+const MAX_TOOL_TURNS = 4;
 const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503]);
 
 const FUNCTION_TIME_BUDGET_MS = 9000;
-const HIGH_TIER_TIMEOUT_MS = 6500;
-const LITE_TIER_TIMEOUT_MS = 4500;
+const PRO_TIMEOUT_MS = 5500;
+const FLASH_TIMEOUT_MS = 5500;
+const LITE_TIMEOUT_MS = 4500;
+const MIN_FALLBACK_REMAINING_MS = 3000;
 const MIN_ATTEMPT_TIMEOUT_MS = 1200;
 const SAFETY_BUFFER_MS = 350;
 const BRIDGE_TOOL_TIMEOUT_MS = 4500;
+
+const DRIVE_TOOL_NAMES = new Set([
+  'list_drive_files',
+  'search_drive_files',
+  'read_drive_file',
+  'create_drive_doc',
+]);
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_TEMPERATURE = 0.5;
@@ -511,17 +520,11 @@ function computeAttemptTimeoutMs({
   }
 
   const tierCap =
-    candidate.tier === 'lite' ? LITE_TIER_TIMEOUT_MS : HIGH_TIER_TIMEOUT_MS;
-
-  const reserveForFallback =
-    usableMs >= 3500
-      ? Math.min(2000, Math.floor(usableMs * 0.25))
-      : Math.floor(usableMs * 0.45);
-  const maxWithReserve = usableMs - reserveForFallback;
-
-  if (maxWithReserve >= MIN_ATTEMPT_TIMEOUT_MS) {
-    return Math.min(tierCap, maxWithReserve);
-  }
+    candidate.tier === 'pro'
+      ? PRO_TIMEOUT_MS
+      : candidate.tier === 'flash'
+        ? FLASH_TIMEOUT_MS
+        : LITE_TIMEOUT_MS;
 
   return Math.min(tierCap, usableMs);
 }
@@ -640,8 +643,9 @@ async function callGeminiWithFallback({
 
     if (result.timedOut || result.networkError) {
       const reason = result.timedOut ? 'TIMEOUT' : 'NETWORK_ERROR';
+      const remainingAfterFailure = getRemainingBudgetMs();
       console.error(
-        `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage} (baki bajet: ${getRemainingBudgetMs()}ms)`
+        `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage} (baki bajet: ${remainingAfterFailure}ms)`
       );
       attemptedModels.push({
         model: candidate.model,
@@ -656,7 +660,34 @@ async function callGeminiWithFallback({
         candidate,
         candidateIndex: idx,
         attemptedModels,
+        remainingBudgetMs: remainingAfterFailure,
       };
+
+      // Jika timeout dan baki bajet keseluruhan fungsi < 3000ms, hentikan fallback serta-merta
+      if (result.timedOut && remainingAfterFailure < MIN_FALLBACK_REMAINING_MS) {
+        console.error(
+          `[gemini] Baki masa fungsi (${remainingAfterFailure}ms) < ${MIN_FALLBACK_REMAINING_MS}ms selepas timeout pada "${candidate.model}". Menghentikan rantaian fallback.`
+        );
+        return {
+          ...lastResult,
+          stoppedForLowBudget: true,
+        };
+      }
+
+      // Jika model pro mengalami timeout, terus lompat ke lite (langkau flash) supaya sempat membalas
+      if (result.timedOut && candidate.tier === 'pro' && idx < candidates.length - 1) {
+        const liteIdx = candidates.findIndex(
+          (item, pos) => pos > idx && item.tier === 'lite'
+        );
+        if (liteIdx !== -1) {
+          console.error(
+            `[gemini] Model pro "${candidate.model}" timeout (baki bajet: ${remainingAfterFailure}ms). Melompat terus ke model lite "${candidates[liteIdx].model}" (melangkau flash).`
+          );
+          idx = liteIdx - 1;
+          continue;
+        }
+      }
+
       if (idx < candidates.length - 1) {
         console.error(
           `[gemini] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
@@ -923,6 +954,8 @@ async function executeWorkspaceBridgeTool(
   bridgeConfig,
   { action, roomKey, args, timeoutMs = BRIDGE_TOOL_TIMEOUT_MS }
 ) {
+  const isDriveAction = DRIVE_TOOL_NAMES.has(action);
+
   if (!ALLOWED_TOOL_NAMES.has(action)) {
     const errorObj = {
       ok: false,
@@ -930,6 +963,8 @@ async function executeWorkspaceBridgeTool(
     };
     return {
       ok: false,
+      timedOut: false,
+      isDriveAction,
       responsePayload: errorObj,
       summary: summarizeActionExecution(action, args, errorObj, false),
     };
@@ -937,7 +972,7 @@ async function executeWorkspaceBridgeTool(
 
   const cleanArgs = args && typeof args === 'object' ? args : {};
   const controller = new AbortController();
-  const safeTimeout = Math.max(800, timeoutMs);
+  const safeTimeout = Math.max(800, Math.min(BRIDGE_TOOL_TIMEOUT_MS, timeoutMs));
   const timer = setTimeout(() => controller.abort(), safeTimeout);
 
   let bridgeResponse;
@@ -958,17 +993,22 @@ async function executeWorkspaceBridgeTool(
     });
   } catch (err) {
     const isTimeout = controller.signal.aborted || err?.name === 'AbortError';
+    const sourceLabel = isDriveAction ? 'Google Drive' : 'Google Workspace';
     console.error(
-      `[gemini] Alat Workspace "${action}" gagal (${isTimeout ? `timeout ${safeTimeout}ms` : err?.message || 'ralat rangkaian'}).`
+      `[gemini] Alat ${sourceLabel} "${action}" gagal (${isTimeout ? `timeout ${safeTimeout}ms` : err?.message || 'ralat rangkaian'}).`
     );
     const errorObj = {
       ok: false,
+      timedOut: isTimeout,
+      source: isDriveAction ? 'google_drive' : 'google_workspace',
       error: isTimeout
-        ? `Panggilan Google Workspace Bridge (${action}) melebihi had masa (${safeTimeout}ms).`
-        : `Gagal menghubungi Google Workspace Bridge: ${err?.message || 'Ralat rangkaian.'}`,
+        ? `Panggilan ${sourceLabel} (${action}) melebihi had masa (${safeTimeout}ms).`
+        : `Gagal menghubungi ${sourceLabel} Bridge: ${err?.message || 'Ralat rangkaian.'}`,
     };
     return {
       ok: false,
+      timedOut: isTimeout,
+      isDriveAction,
       responsePayload: errorObj,
       summary: summarizeActionExecution(action, cleanArgs, errorObj, false),
     };
@@ -1034,9 +1074,44 @@ async function executeWorkspaceBridgeTool(
 
   return {
     ok: isOk,
+    timedOut: false,
+    isDriveAction,
     responsePayload: responseObject,
     summary: summarizeActionExecution(action, cleanArgs, responseObject, isOk),
   };
+}
+
+function buildTimeoutErrorMessage({
+  activeModel,
+  attemptedModels,
+  bridgeTimeoutActions,
+  totalBridgeMs,
+}) {
+  const triedList =
+    Array.isArray(attemptedModels) && attemptedModels.length > 0
+      ? attemptedModels.map((item) => item.model).join(' → ')
+      : activeModel;
+  const triedSuffix = triedList ? ` (Model dicuba: ${triedList})` : '';
+
+  const hasDriveTimeout = bridgeTimeoutActions.some((item) => item.isDrive);
+  const hasWorkspaceTimeout = bridgeTimeoutActions.length > 0;
+
+  if (hasDriveTimeout) {
+    const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
+    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Drive / Apps Script (${names} melebihi had 4.5 saat), bukannya model AI. Sila cuba nyatakan nama subfolder atau fail yang lebih spesifik dan cuba semula.`;
+  }
+
+  if (hasWorkspaceTimeout) {
+    const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
+    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Workspace / Apps Script (${names} melebihi had 4.5 saat), bukannya model AI. Sila cuba semula sebentar lagi.`;
+  }
+
+  if (totalBridgeMs >= 3500) {
+    const bridgeSec = (totalBridgeMs / 1000).toFixed(1);
+    return `Permintaan melebihi had masa: kelewatan berpunca daripada capaian Google Drive/Workspace (${bridgeSec}s) yang menghabiskan baki masa sebelum model AI "${activeModel}" sempat selesai.${triedSuffix} Sila cuba arahan lebih spesifik atau tukar ke mod Pantas (Lite).`;
+  }
+
+  return `Permintaan melebihi had masa: kelewatan berpunca daripada model AI "${activeModel}" yang mengambil masa terlalu lama untuk membalas.${triedSuffix} Sila cuba semula atau tukar ke mod Seimbang (Flash) / Pantas (Lite).`;
 }
 
 function buildFallbackSummaryFromActions(actionsExecuted) {
@@ -1059,7 +1134,7 @@ async function callGeminiGenerateContent({
   endpoint,
   apiKey,
   payload,
-  timeoutMs = HIGH_TIER_TIMEOUT_MS,
+  timeoutMs = PRO_TIMEOUT_MS,
 }) {
   const controller = new AbortController();
   const safeTimeout = Math.max(400, timeoutMs);
@@ -1204,12 +1279,33 @@ export default async function handler(request) {
   ];
 
   const actionsExecuted = [];
+  const bridgeTimeoutActions = [];
+  let totalBridgeMs = 0;
 
   for (let turn = 0; turn <= MAX_TOOL_TURNS; turn += 1) {
     if (turn > 0 && getRemainingBudgetMs() < MIN_ATTEMPT_TIMEOUT_MS) {
       console.error(
-        `[gemini] Bajet masa fungsi hampir tamat pada pusingan ${turn} (baki ${getRemainingBudgetMs()}ms); memulangkan ringkasan tindakan bagi mengelakkan timeout 502.`
+        `[gemini] Bajet masa fungsi hampir tamat pada pusingan ${turn} (baki ${getRemainingBudgetMs()}ms); menghentikan gelung bagi mengelakkan timeout 502.`
       );
+      if (bridgeTimeoutActions.length > 0) {
+        return jsonResponse(
+          {
+            error: buildTimeoutErrorMessage({
+              activeModel: activeCandidate.model,
+              attemptedModels: [],
+              bridgeTimeoutActions,
+              totalBridgeMs,
+            }),
+            code: 'DRIVE_TIMEOUT',
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            fallbackUsed: activeCandidate.model !== primaryCandidate.model,
+            actionsExecuted,
+          },
+          504
+        );
+      }
       break;
     }
 
@@ -1253,7 +1349,14 @@ export default async function handler(request) {
     const fallbackUsed = activeCandidate.model !== primaryCandidate.model;
 
     if (!callResult || callResult.timedOut || callResult.networkError) {
-      if (actionsExecuted.length > 0) {
+      const isTimeout = Boolean(callResult?.timedOut);
+      const hasSuccessfulActions = actionsExecuted.some((act) => act?.ok);
+
+      if (
+        !isTimeout &&
+        hasSuccessfulActions &&
+        bridgeTimeoutActions.length === 0
+      ) {
         return jsonResponse(
           {
             text: buildFallbackSummaryFromActions(actionsExecuted),
@@ -1269,25 +1372,44 @@ export default async function handler(request) {
         );
       }
 
+      if (isTimeout) {
+        const timeoutMsg = buildTimeoutErrorMessage({
+          activeModel: activeCandidate.model,
+          attemptedModels: callResult?.attemptedModels,
+          bridgeTimeoutActions,
+          totalBridgeMs,
+        });
+        return jsonResponse(
+          {
+            error: timeoutMsg,
+            code:
+              bridgeTimeoutActions.length > 0 ? 'DRIVE_TIMEOUT' : 'AI_TIMEOUT',
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            fallbackUsed,
+            actionsExecuted,
+          },
+          504
+        );
+      }
+
       const triedSummary =
         Array.isArray(callResult?.attemptedModels) &&
         callResult.attemptedModels.length > 1
           ? ` (Model dicuba: ${callResult.attemptedModels.map((item) => item.model).join(' → ')})`
           : '';
-      const isTimeout = Boolean(callResult?.timedOut);
       return jsonResponse(
         {
-          error: isTimeout
-            ? `Model AI mengambil masa terlalu lama untuk membalas.${triedSummary} Sila cuba semula atau pilih mod Seimbang (Flash) / Pantas (Lite).`
-            : `Pelayan gagal menghubungi Gemini AI buat sementara waktu.${triedSummary} Sila cuba lagi.`,
-          code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+          error: `Pelayan gagal menghubungi Gemini AI buat sementara waktu.${triedSummary} Sila cuba lagi.`,
+          code: 'NETWORK_ERROR',
           model: activeCandidate.model,
           modelUsed: activeCandidate.model,
           modelTierUsed: activeCandidate.tier,
           fallbackUsed,
           actionsExecuted,
         },
-        isTimeout ? 504 : 502
+        502
       );
     }
 
@@ -1384,8 +1506,9 @@ export default async function handler(request) {
 
       const bridgeTimeoutMs = Math.max(
         1000,
-        Math.min(BRIDGE_TOOL_TIMEOUT_MS, getRemainingBudgetMs() - 1200)
+        Math.min(BRIDGE_TOOL_TIMEOUT_MS, getRemainingBudgetMs() - 800)
       );
+      const bridgeBatchStart = Date.now();
 
       // Jalankan semua panggilan alat Workspace secara serentak menggunakan Promise.all
       const toolResults = await Promise.all(
@@ -1398,9 +1521,16 @@ export default async function handler(request) {
           })
         )
       );
+      totalBridgeMs += Date.now() - bridgeBatchStart;
 
       const functionResponseParts = toolResults.map((result, idx) => {
         const fnCall = extracted.functionCalls[idx];
+        if (result.timedOut) {
+          bridgeTimeoutActions.push({
+            action: fnCall.name,
+            isDrive: Boolean(result.isDriveAction),
+          });
+        }
         actionsExecuted.push(result.summary);
         const fnResponse = {
           name: fnCall.name,
@@ -1411,6 +1541,30 @@ export default async function handler(request) {
         }
         return { functionResponse: fnResponse };
       });
+
+      // Jika panggilan Google Drive / Apps Script timeout & baki masa fungsi tinggal < 3000ms, pulangkan mesej ralat Drive yang jelas
+      if (
+        bridgeTimeoutActions.length > 0 &&
+        getRemainingBudgetMs() < MIN_FALLBACK_REMAINING_MS
+      ) {
+        return jsonResponse(
+          {
+            error: buildTimeoutErrorMessage({
+              activeModel: activeCandidate.model,
+              attemptedModels: [],
+              bridgeTimeoutActions,
+              totalBridgeMs,
+            }),
+            code: 'DRIVE_TIMEOUT',
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            fallbackUsed,
+            actionsExecuted,
+          },
+          504
+        );
+      }
 
       contents.push({
         role: 'user',
