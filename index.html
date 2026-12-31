@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ms">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI-OFFICE — Pejabat Isometrik 3D</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-container"></div>
+
+      <!-- Lencana Tajuk Minimalis -->
+      <header class="brand-badge">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>AI-OFFICE</h1>
+          <p>Simulasi Pejabat 3D · Fasa 1</p>
+        </div>
+      </header>
+
+      <!-- Panel Kawalan Kecil di Penjuru Skrin -->
+      <aside class="control-panel" aria-label="Kawalan Status Karakter">
+        <div class="panel-header">
+          <div>
+            <h2>Status Pasukan</h2>
+            <span class="panel-subtitle">Tukar mod Kerja &amp; Rehat</span>
+          </div>
+          <button
+            id="btn-reset-camera"
+            class="icon-btn"
+            type="button"
+            title="Set semula sudut isometrik"
+            aria-label="Set semula sudut isometrik"
+          >
+            ↺
+          </button>
+        </div>
+
+        <div id="character-controls" class="character-list"></div>
+
+        <div class="panel-footer">
+          <button id="btn-all-work" class="bulk-btn work" type="button">
+            Semua Kerja
+          </button>
+          <button id="btn-all-rest" class="bulk-btn rest" type="button">
+            Semua Rehat
+          </button>
+        </div>
+      </aside>
+
+      <!-- Petunjuk Kamera Ringkas -->
+      <div class="camera-hint">
+        <span>Seret: Putar</span>
+        <span class="sep">·</span>
+        <span>Skrol: Zum</span>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
