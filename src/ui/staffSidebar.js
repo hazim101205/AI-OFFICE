@@ -46,6 +46,11 @@ export class StaffSidebar {
     this.statusTextEl = document.getElementById('sidebar-status-text');
     this.activityDetailEl = document.getElementById('sidebar-activity-detail');
 
+    this.roomBadgeEl = document.getElementById('sidebar-room-badge');
+    this.driveFolderEl = document.getElementById('sidebar-drive-folder');
+    this.driveLinkEl = document.getElementById('sidebar-drive-link');
+    this.driveLinkTextEl = document.getElementById('sidebar-drive-link-text');
+
     this.formEl = document.getElementById('sidebar-task-form');
     this.quickPromptsEl = document.getElementById('sidebar-quick-prompts');
     this.inputEl = document.getElementById('sidebar-task-input');
@@ -262,8 +267,16 @@ export class StaffSidebar {
   }
 
   _renderStaticProfile(character) {
-    const { name, role, accentColor, taskPlaceholder, quickPrompts } =
-      character.config;
+    const {
+      name,
+      role,
+      accentColor,
+      taskPlaceholder,
+      quickPrompts,
+      roomName,
+      driveFolderName,
+      driveUrl,
+    } = character.config;
 
     this.avatarEl.textContent = name.charAt(0).toUpperCase();
     this.avatarEl.style.background = accentColor;
@@ -273,6 +286,37 @@ export class StaffSidebar {
     this.roleEl.textContent = role;
     this.inputEl.placeholder =
       taskPlaceholder || 'Taip arahan tugas untuk staf ini...';
+
+    // Paparkan lencana bilik & pautan Google Drive yang selamat
+    if (this.roomBadgeEl) {
+      this.roomBadgeEl.textContent = roomName || 'Ibu Pejabat AI';
+    }
+    if (this.driveFolderEl) {
+      this.driveFolderEl.textContent = driveFolderName || 'Folder Kerja';
+      this.driveFolderEl.title = driveFolderName || '';
+    }
+    if (this.driveLinkEl) {
+      const cleanUrl = typeof driveUrl === 'string' ? driveUrl.trim() : '';
+      const isValidHttpUrl = /^https?:\/\//i.test(cleanUrl);
+      if (isValidHttpUrl) {
+        this.driveLinkEl.href = cleanUrl;
+        this.driveLinkEl.classList.remove('is-disabled');
+        this.driveLinkEl.removeAttribute('aria-disabled');
+        this.driveLinkEl.title = `Buka ${driveFolderName || 'Google Drive'} di tab baharu`;
+        if (this.driveLinkTextEl) {
+          this.driveLinkTextEl.textContent = 'Buka Google Drive';
+        }
+      } else {
+        this.driveLinkEl.removeAttribute('href');
+        this.driveLinkEl.classList.add('is-disabled');
+        this.driveLinkEl.setAttribute('aria-disabled', 'true');
+        this.driveLinkEl.title =
+          'Isi medan driveUrl dalam src/scene/config.js untuk mengaktifkan pautan terus';
+        if (this.driveLinkTextEl) {
+          this.driveLinkTextEl.textContent = 'Pautan Drive Belum Diisi';
+        }
+      }
+    }
 
     // Paparkan cip cadangan arahan pantas mengikut peranan staf
     this.quickPromptsEl.innerHTML = '';

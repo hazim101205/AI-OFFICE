@@ -91,6 +91,83 @@ button {
   margin-top: 2px;
 }
 
+/* =========================================================
+   Bar Navigasi Bilik — Fasa 5 (Desktop & iOS Responsif)
+   ========================================================= */
+.room-nav-bar {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 36px);
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.24);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease,
+    transform 0.25s ease;
+}
+
+.room-nav-bar::-webkit-scrollbar {
+  display: none;
+}
+
+#app.sidebar-open .room-nav-bar {
+  left: calc(50% - 194px);
+}
+
+.room-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease,
+    transform 0.12s ease;
+}
+
+.room-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.room-nav-btn:active {
+  transform: scale(0.97);
+}
+
+.room-nav-btn.is-active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.52);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+}
+
+.room-nav-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
 /* Panel Kawalan Kecil di Penjuru Kanan Atas */
 .control-panel {
   position: fixed;
@@ -177,7 +254,19 @@ button {
 .character-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  max-height: calc(100dvh - 210px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.character-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.character-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
 }
 
 .character-row {
@@ -586,6 +675,85 @@ button {
   font-size: 0.78rem;
   color: #cbd5e1;
   line-height: 1.4;
+}
+
+/* Kad Ruang Kerja & Pautan Google Drive — Fasa 5 */
+.workspace-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.workspace-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.workspace-room-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.workspace-folder-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.drive-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease,
+    transform 0.12s ease;
+}
+
+.drive-link-btn:hover:not(.is-disabled) {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: rgba(56, 189, 248, 0.68);
+  color: #ffffff;
+}
+
+.drive-link-btn:active:not(.is-disabled) {
+  transform: scale(0.985);
+}
+
+.drive-link-btn.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+.drive-link-icon {
+  font-size: 0.85rem;
+  line-height: 1;
 }
 
 .task-form {
@@ -1114,9 +1282,21 @@ button {
   }
 }
 
+@media (max-width: 1180px) {
+  .camera-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 920px) {
   #app.sidebar-open .control-panel {
     right: 18px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #app.sidebar-open .room-nav-bar {
+    left: 50%;
     opacity: 0;
     pointer-events: none;
   }
@@ -1144,6 +1324,32 @@ button {
     opacity: 0;
     pointer-events: none;
     transform: translateY(-6px);
+  }
+
+  .room-nav-bar {
+    top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+    bottom: auto;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    transform: none;
+    max-width: none;
+    width: auto;
+    padding: 5px 6px;
+    border-radius: 14px;
+    justify-content: flex-start;
+  }
+
+  #app.sidebar-open .room-nav-bar {
+    left: max(12px, env(safe-area-inset-left));
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-8px);
+  }
+
+  .room-nav-btn {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 0.76rem;
   }
 
   .control-panel {
@@ -1186,7 +1392,15 @@ button {
   }
 
   .character-list {
-    gap: 7px;
+    gap: 6px;
+    max-height: 34dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .drive-link-btn {
+    min-height: 42px;
+    font-size: 0.84rem;
   }
 
   .character-row {

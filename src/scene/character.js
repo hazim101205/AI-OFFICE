@@ -137,6 +137,47 @@ function buildChibiHead(config) {
     bangs.position.set(0.03, 0.15, 0.215);
     bangs.rotation.z = -0.12;
     headGroup.add(bangs);
+  } else if (config.hairStyle === 'parted') {
+    // Gaya rambut belah tepi kemas (Aiman — Penyelaras SRM)
+    const sideSweep = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.085, 0.1),
+      hairMat
+    );
+    sideSweep.position.set(-0.04, 0.175, 0.2);
+    sideSweep.rotation.z = 0.2;
+    const crown = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.08, 0.2),
+      hairMat
+    );
+    crown.position.set(0.06, 0.245, 0.02);
+    crown.rotation.z = -0.14;
+    headGroup.add(sideSweep, crown);
+  } else if (config.hairStyle === 'ponytail') {
+    // Gaya rambut ikat ekor kuda belakang (Mira — Penyelaras Suntingan Media)
+    const tail = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.075, 0.2, 6, 10),
+      hairMat
+    );
+    tail.position.set(0, 0.04, -0.29);
+    tail.rotation.x = 0.45;
+    tail.castShadow = true;
+    headGroup.add(tail);
+
+    const scrunchy = new THREE.Mesh(
+      new THREE.TorusGeometry(0.068, 0.02, 8, 14),
+      new THREE.MeshStandardMaterial({ color: 0xc4b5fd, roughness: 0.5 })
+    );
+    scrunchy.position.set(0, 0.14, -0.24);
+    scrunchy.rotation.x = Math.PI / 2 + 0.35;
+    headGroup.add(scrunchy);
+
+    const bangs = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.08, 0.08),
+      hairMat
+    );
+    bangs.position.set(0, 0.155, 0.215);
+    bangs.rotation.x = 0.18;
+    headGroup.add(bangs);
   }
 
   // Aksesori unik
@@ -206,6 +247,18 @@ function buildChibiHead(config) {
     );
     pin.position.set(0.18, 0.16, 0.17);
     headGroup.add(pin);
+  } else if (config.accessory === 'visor') {
+    // Cekak rambut / headband studio ungu lembut untuk Mira
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.268, 0.02, 8, 20, Math.PI),
+      new THREE.MeshStandardMaterial({
+        color: 0xa78bfa,
+        roughness: 0.4,
+      })
+    );
+    band.position.set(0, 0.05, 0.02);
+    band.rotation.x = -0.15;
+    headGroup.add(band);
   }
 
   return headGroup;
@@ -225,7 +278,7 @@ export class ChibiCharacter {
     this.targetMode = config.initialState; // 'work' | 'rest'
     this.activity = config.initialState; // 'work' | 'rest' | 'walking'
     this.waypoints = [];
-    this.walkSpeed = 3.2;
+    this.walkSpeed = 4.25;
     this.phaseOffset = Math.random() * Math.PI * 2;
     this.walkCycle = 0;
 
@@ -298,6 +351,16 @@ export class ChibiCharacter {
     );
     collar.position.y = 0.81;
     this.bodyRoot.add(collar);
+
+    // Tali leher rasmi kecil untuk Aiman (Penyelaras SRM)
+    if (this.config.accessory === 'tie') {
+      const tie = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, 0.24, 0.03),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 })
+      );
+      tie.position.set(0, 0.66, 0.185);
+      this.bodyRoot.add(tie);
+    }
 
     // Kepala chibi
     this.headGroup = buildChibiHead(this.config);
@@ -521,18 +584,19 @@ export class ChibiCharacter {
     );
 
     if (newMode === 'rest') {
+      const fullWorkToRest = [workTarget, ...baseRoute, restTarget];
       if (wasAtDesk) {
         this.waypoints = [...baseRoute, restTarget];
       } else {
-        // Jika bertukar arah di pertengahan jalan, cari waypoint paling hampir ke hadapan
-        this.waypoints = this._buildMidwayRoute([...baseRoute, restTarget]);
+        this.waypoints = this._buildMidwayRoute(fullWorkToRest);
       }
     } else {
       const reversed = [...baseRoute].reverse();
+      const fullRestToWork = [restTarget, ...reversed, workTarget];
       if (wasAtSofa) {
         this.waypoints = [...reversed, workTarget];
       } else {
-        this.waypoints = this._buildMidwayRoute([...reversed, workTarget]);
+        this.waypoints = this._buildMidwayRoute(fullRestToWork);
       }
     }
 
@@ -542,26 +606,51 @@ export class ChibiCharacter {
   }
 
   /**
-   * Memilih baki laluan bermula dari titik terdekat supaya tiada lompatan bila toggle di tengah jalan.
+   * Memilih baki laluan mengikut segmen laluan terdekat supaya karakter kekal
+   * di lorong & pintu masuk (tidak memotong dinding kaca) bila ditukar arah di tengah jalan.
    */
   _buildMidwayRoute(fullRoute) {
-    const pos = this.group.position;
-    let bestIdx = 0;
-    let bestDist = Infinity;
+    if (fullRoute.length <= 1) return fullRoute;
+    const px = this.group.position.x;
+    const pz = this.group.position.z;
 
-    for (let i = 0; i < fullRoute.length; i++) {
-      const d = pos.distanceTo(fullRoute[i]);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
+    let bestSegIdx = 0;
+    let bestDistSq = Infinity;
+
+    for (let i = 0; i < fullRoute.length - 1; i++) {
+      const a = fullRoute[i];
+      const b = fullRoute[i + 1];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz;
+      let t = 0;
+      if (lenSq > 0.0001) {
+        t = ((px - a.x) * abx + (pz - a.z) * abz) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+      }
+      const projX = a.x + t * abx;
+      const projZ = a.z + t * abz;
+      const dSq = (px - projX) ** 2 + (pz - projZ) ** 2;
+
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSegIdx = i;
       }
     }
 
-    // Jika sudah sangat dekat dengan titik bestIdx dan masih ada titik seterusnya, terus ke titik berikutnya
-    if (bestDist < 0.35 && bestIdx < fullRoute.length - 1) {
-      bestIdx += 1;
+    // Mula dari hujung segmen tersebut supaya sentiasa bergerak ke hadapan mengikut koridor
+    let startIdx = bestSegIdx + 1;
+    if (
+      startIdx < fullRoute.length - 1 &&
+      Math.hypot(
+        fullRoute[startIdx].x - px,
+        fullRoute[startIdx].z - pz
+      ) < 0.28
+    ) {
+      startIdx += 1;
     }
-    return fullRoute.slice(bestIdx);
+
+    return fullRoute.slice(startIdx);
   }
 
   update(delta, elapsedTime) {
