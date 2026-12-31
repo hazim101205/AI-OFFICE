@@ -1,15 +1,108 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const NETLIFY_GEMINI_ENDPOINT = '/.netlify/functions/gemini';
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_HTTP_STATUSES = new Set([404, 429, 503]);
+
+const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_TEMPERATURE = 0.5;
+const MIN_TEMPERATURE = 0.1;
+const MAX_TEMPERATURE = 1.0;
+
+const TIER_DEFAULT_MODELS = {
+  pro: 'gemini-2.5-pro',
+  flash: 'gemini-2.5-flash',
+  lite: DEFAULT_SAFE_MODEL,
+};
+
+const TIER_FALLBACK_ORDER = {
+  pro: ['pro', 'flash', 'lite'],
+  flash: ['flash', 'lite'],
+  lite: ['lite'],
+};
+
+export const DEFAULT_GEMINI_MODEL = TIER_DEFAULT_MODELS.flash;
 
 export const DEV_WORKSPACE_NOTICE =
   'Mod pembangunan lokal (tanpa Netlify Function): Alat Google Workspace (Drive, Calendar & Tasks) aktif di laman Netlify atau apabila dijalankan melalui bunx netlify dev.';
 
 let netlifyFunctionMissingInDev = false;
 
+export function normalizeModelTier(rawTier) {
+  if (typeof rawTier === 'string') {
+    const clean = rawTier.trim().toLowerCase();
+    if (clean === 'pro' || clean === 'smart') return 'pro';
+    if (clean === 'flash' || clean === 'fast') return 'flash';
+    if (clean === 'lite') return 'lite';
+  }
+  return 'flash';
+}
+
+export function clampTemperature(rawValue) {
+  const num =
+    typeof rawValue === 'number'
+      ? rawValue
+      : typeof rawValue === 'string' && rawValue.trim() !== ''
+        ? Number(rawValue)
+        : NaN;
+  if (!Number.isFinite(num)) {
+    return DEFAULT_TEMPERATURE;
+  }
+  const clamped = Math.min(MAX_TEMPERATURE, Math.max(MIN_TEMPERATURE, num));
+  return Math.round(clamped * 100) / 100;
+}
+
 export function getGeminiModel() {
   const raw = import.meta.env.VITE_GEMINI_MODEL;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_GEMINI_MODEL;
+}
+
+function resolveDirectTierModel(tier) {
+  const envGeneric =
+    typeof import.meta.env.VITE_GEMINI_MODEL === 'string'
+      ? import.meta.env.VITE_GEMINI_MODEL.trim()
+      : '';
+  if (tier === 'pro') {
+    const envPro =
+      typeof import.meta.env.VITE_GEMINI_MODEL_PRO === 'string'
+        ? import.meta.env.VITE_GEMINI_MODEL_PRO.trim()
+        : '';
+    return envPro || envGeneric || TIER_DEFAULT_MODELS.pro;
+  }
+  if (tier === 'flash') {
+    const envFlash =
+      typeof import.meta.env.VITE_GEMINI_MODEL_FLASH === 'string'
+        ? import.meta.env.VITE_GEMINI_MODEL_FLASH.trim()
+        : '';
+    return envFlash || envGeneric || TIER_DEFAULT_MODELS.flash;
+  }
+  const envLite =
+    typeof import.meta.env.VITE_GEMINI_MODEL_LITE === 'string'
+      ? import.meta.env.VITE_GEMINI_MODEL_LITE.trim()
+      : '';
+  return envLite || envGeneric || TIER_DEFAULT_MODELS.lite;
+}
+
+function resolveDirectModelCandidates({ explicitModel, modelTier }) {
+  const requestedTier = normalizeModelTier(modelTier);
+  const tierChain = TIER_FALLBACK_ORDER[requestedTier] || ['flash', 'lite'];
+
+  const rawEntries = [];
+  if (explicitModel) {
+    rawEntries.push({ tier: requestedTier, model: explicitModel });
+  }
+  for (const tier of tierChain) {
+    rawEntries.push({ tier, model: resolveDirectTierModel(tier) });
+  }
+  rawEntries.push({ tier: 'lite', model: DEFAULT_SAFE_MODEL });
+
+  const candidates = [];
+  const seen = new Set();
+  for (const entry of rawEntries) {
+    if (entry.model && !seen.has(entry.model)) {
+      seen.add(entry.model);
+      candidates.push(entry);
+    }
+  }
+  return candidates;
 }
 
 /**
@@ -163,14 +256,20 @@ async function callNetlifyGeminiFunction({
   staffName,
   nowIso,
   model,
+  modelTier,
+  temperature,
   signal,
 }) {
+  const normalizedTier = normalizeModelTier(modelTier);
+  const safeTemperature = clampTemperature(temperature);
   const requestBody = {
     prompt,
     systemPrompt,
     roomKey,
     staffName,
     nowIso,
+    modelTier: normalizedTier,
+    temperature: safeTemperature,
   };
   if (model) {
     requestBody.model = model;
@@ -228,12 +327,21 @@ async function callNetlifyGeminiFunction({
     );
   }
 
+  const resolvedModelUsed =
+    (typeof data?.modelUsed === 'string' && data.modelUsed.trim()) ||
+    (typeof data?.model === 'string' && data.model.trim()) ||
+    model ||
+    DEFAULT_SAFE_MODEL;
+  const resolvedTierUsed = normalizeModelTier(
+    data?.modelTierUsed || data?.modelTier || normalizedTier
+  );
+
   return {
     text,
-    model:
-      (typeof data?.model === 'string' && data.model.trim()) ||
-      model ||
-      DEFAULT_GEMINI_MODEL,
+    model: resolvedModelUsed,
+    modelUsed: resolvedModelUsed,
+    modelTierUsed: resolvedTierUsed,
+    fallbackUsed: Boolean(data?.fallbackUsed),
     actionsExecuted: Array.isArray(data?.actionsExecuted)
       ? data.actionsExecuted
       : [],
@@ -253,6 +361,8 @@ async function callDirectGeminiApi({
   staffName,
   nowIso,
   model,
+  modelTier,
+  temperature,
   signal,
 }) {
   if (!isApiKeyConfigured()) {
@@ -263,8 +373,12 @@ async function callDirectGeminiApi({
   }
 
   const apiKey = getGeminiApiKey();
-  const targetModel = model || getGeminiModel();
-  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
+  const normalizedTier = normalizeModelTier(modelTier);
+  const safeTemperature = clampTemperature(temperature);
+  const candidates = resolveDirectModelCandidates({
+    explicitModel: model,
+    modelTier: normalizedTier,
+  });
 
   const devContext = [
     '[Konteks Mod Pembangunan Lokal]',
@@ -288,63 +402,91 @@ async function callDirectGeminiApi({
       },
     ],
     generationConfig: {
-      temperature: 0.7,
+      temperature: safeTemperature,
     },
     systemInstruction: {
       parts: [{ text: fullSystemPrompt }],
     },
   };
 
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (err) {
-    if (err?.name === 'AbortError') {
-      throw new AIServiceError('Permintaan AI telah dibatalkan.', {
-        code: 'ABORTED',
-        cause: err,
+  const attemptedModels = [];
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const candidate = candidates[idx];
+    const targetModel = candidate.model;
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
+
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal,
       });
-    }
-    throw new AIServiceError(
-      'Gagal menghubungi pelayan Gemini AI. Sila semak sambungan internet anda dan cuba lagi.',
-      { code: 'NETWORK_ERROR', cause: err }
-    );
-  }
-
-  let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
-  }
-
-  if (!response.ok) {
-    const apiMessage = data?.error?.message || '';
-    throw new AIServiceError(
-      buildHttpErrorMessage(response.status, apiMessage, targetModel),
-      {
-        code: 'HTTP_ERROR',
-        status: response.status,
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw new AIServiceError('Permintaan AI telah dibatalkan.', {
+          code: 'ABORTED',
+          cause: err,
+        });
       }
-    );
+      throw new AIServiceError(
+        'Gagal menghubungi pelayan Gemini AI. Sila semak sambungan internet anda dan cuba lagi.',
+        { code: 'NETWORK_ERROR', cause: err }
+      );
+    }
+
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      attemptedModels.push(targetModel);
+      if (
+        FALLBACK_HTTP_STATUSES.has(response.status) &&
+        idx < candidates.length - 1
+      ) {
+        continue;
+      }
+
+      const apiMessage = data?.error?.message || '';
+      const triedSummary =
+        attemptedModels.length > 1
+          ? ` (Model dicuba: ${attemptedModels.join(' → ')})`
+          : '';
+      throw new AIServiceError(
+        `${buildHttpErrorMessage(response.status, apiMessage, targetModel)}${triedSummary}`,
+        {
+          code: 'HTTP_ERROR',
+          status: response.status,
+        }
+      );
+    }
+
+    const text = extractReplyText(data);
+    return {
+      text,
+      model: targetModel,
+      modelUsed: targetModel,
+      modelTierUsed: candidate.tier,
+      fallbackUsed: idx > 0,
+      actionsExecuted: [],
+      workspaceEnabled: false,
+      devWorkspaceNotice: DEV_WORKSPACE_NOTICE,
+    };
   }
 
-  const text = extractReplyText(data);
-  return {
-    text,
-    model: targetModel,
-    actionsExecuted: [],
-    workspaceEnabled: false,
-    devWorkspaceNotice: DEV_WORKSPACE_NOTICE,
-  };
+  throw new AIServiceError(
+    'Tiada model Gemini yang tersedia untuk memproses arahan ini.',
+    { code: 'NO_MODEL_AVAILABLE' }
+  );
 }
 
 /**
@@ -358,9 +500,11 @@ async function callDirectGeminiApi({
  * @param {string} [options.systemPrompt] - System instruction mengikut peranan staf.
  * @param {string} [options.roomKey] - Kunci folder bilik Apps Script (srm, sjk, personal, studio, media).
  * @param {string} [options.staffName] - Nama staf AI yang bertugas.
- * @param {string} [options.model] - Nama model Gemini pilihan.
+ * @param {string} [options.model] - Nama model Gemini pilihan khusus (pilihan).
+ * @param {'pro'|'flash'|'lite'} [options.modelTier='flash'] - Tahap model mengikut profil staf atau override pengguna.
+ * @param {number} [options.temperature=0.5] - Nilai kreativiti model (0.1 hingga 1.0).
  * @param {AbortSignal} [options.signal] - Isyarat pembatalan fetch jika tugas dibatalkan.
- * @returns {Promise<{ text: string, model: string, actionsExecuted: Array, workspaceEnabled: boolean, devWorkspaceNotice: string }>}
+ * @returns {Promise<{ text: string, model: string, modelUsed: string, modelTierUsed: string, fallbackUsed: boolean, actionsExecuted: Array, workspaceEnabled: boolean, devWorkspaceNotice: string }>}
  */
 export async function generateStaffReply({
   prompt,
@@ -368,6 +512,8 @@ export async function generateStaffReply({
   roomKey = '',
   staffName = '',
   model,
+  modelTier = 'flash',
+  temperature,
   signal,
 }) {
   const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -382,6 +528,8 @@ export async function generateStaffReply({
   const cleanRoomKey = typeof roomKey === 'string' ? roomKey.trim() : '';
   const cleanStaffName = typeof staffName === 'string' ? staffName.trim() : '';
   const explicitModel = typeof model === 'string' && model.trim() ? model.trim() : '';
+  const normalizedTier = normalizeModelTier(modelTier);
+  const safeTemperature = clampTemperature(temperature);
   const nowIso = getMalaysiaIsoNow();
 
   const requestArgs = {
@@ -391,6 +539,8 @@ export async function generateStaffReply({
     staffName: cleanStaffName,
     nowIso,
     model: explicitModel,
+    modelTier: normalizedTier,
+    temperature: safeTemperature,
     signal,
   };
 

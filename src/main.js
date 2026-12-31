@@ -226,8 +226,8 @@ function formatCurrentTime() {
 }
 
 const staffSidebar = new StaffSidebar({
-  onSubmitTask: (character, prompt) => {
-    startAiTask(character, prompt);
+  onSubmitTask: (character, prompt, options) => {
+    startAiTask(character, prompt, options);
   },
   onClose: () => {
     clearCharacterSelection();
@@ -286,7 +286,11 @@ function completeAiTask(character, task, result) {
   staffSidebar.addReply(character.id, {
     prompt: task.prompt,
     reply: result.text,
-    model: result.model,
+    model: result.modelUsed || result.model,
+    modelUsed: result.modelUsed || result.model,
+    modelTierUsed: result.modelTierUsed || task.modelTier,
+    modelTierRequested: task.modelTier,
+    fallbackUsed: Boolean(result.fallbackUsed),
     actionsExecuted,
     devWorkspaceNotice: result.devWorkspaceNotice || '',
     time: formatCurrentTime(),
@@ -367,12 +371,26 @@ function beginDeskWorkPhase(character, task) {
   settleTaskIfReady(character, task);
 }
 
-function startAiTask(character, prompt) {
+function startAiTask(character, prompt, options = {}) {
   if (activeTasks.has(character.id)) return;
+
+  const staffDefaultTier = character.config.defaultModelTier || 'flash';
+  const requestedTier =
+    options?.modelTier === 'pro' ||
+    options?.modelTier === 'flash' ||
+    options?.modelTier === 'lite'
+      ? options.modelTier
+      : staffDefaultTier;
+  const temperature =
+    typeof options?.temperature === 'number'
+      ? options.temperature
+      : character.config.temperature;
 
   const abortController = new AbortController();
   const task = {
     prompt,
+    modelTier: requestedTier,
+    temperature,
     phase: 'walking_to_desk',
     workStartedAt: 0,
     lastReportedSec: -1,
@@ -399,12 +417,14 @@ function startAiTask(character, prompt) {
     syncDeskAndUI(character);
   }
 
-  // Jalankan panggilan Gemini API berserta konteks bilik & peranan staf (Fasa 6)
+  // Jalankan panggilan Gemini API berserta profil model, temperature & konteks bilik staf
   generateStaffReply({
     prompt,
     systemPrompt: character.config.systemPrompt,
     roomKey: character.config.roomKey,
     staffName: character.config.name,
+    modelTier: requestedTier,
+    temperature,
     signal: abortController.signal,
   })
     .then((result) => {
