@@ -28,14 +28,8 @@ export const CHARACTER_CONFIGS = [
       'Tulis skrip video 30 saat untuk pelancaran produk',
       'Sediakan dialog pembukaan pembentangan pelanggan',
     ],
-    mockReplies: [
-      (prompt) =>
-        `Draf skrip untuk "${prompt}" telah siap! Saya susun hook 5 saat pertama yang kuat, 3 poin utama yang padat, serta penutup dengan seruan tindakan (CTA) yang jelas.`,
-      (prompt) =>
-        `Siap! Skrip bagi "${prompt}" sudah dikemas dengan nada santai tetapi profesional, lengkap dengan cadangan babak visual dan kapsyen ringkas.`,
-      (prompt) =>
-        `Tugasan skrip "${prompt}" selesai. Saya sediakan 2 variasi pembukaan supaya anda boleh pilih gaya penceritaan yang paling sesuai.`,
-    ],
+    systemPrompt:
+      'Anda ialah Aina, seorang Penulis Skrip profesional di pejabat digital AI-OFFICE. Tugas utama anda ialah menulis skrip video pendek, skrip iklan, dialog pembentangan, kapsyen, dan penceritaan kreatif yang memikat. Sentiasa jawab dalam Bahasa Melayu yang natural, kemas, dan mudah difahami. Susun hasil skrip secara teratur (contohnya Hook, Isi Utama, Cadangan Visual/Nada, dan Seruan Tindakan/CTA jika sesuai) supaya boleh terus digunakan oleh pengguna.',
     deskPos: { x: -2.8, z: -2.5 },
     workSeat: { x: -2.8, z: -3.55, rotY: 0 },
     restSeat: { x: -4.25, z: 0.7, rotY: Math.PI / 2 },
@@ -64,14 +58,8 @@ export const CHARACTER_CONFIGS = [
       'Susun jadual kerja pasukan untuk minggu ini',
       'Rancang garis masa pelancaran projek dalam 5 hari',
     ],
-    mockReplies: [
-      (prompt) =>
-        `Jadual untuk "${prompt}" sudah tersusun rapi! Saya pecahkan kepada 3 blok fokus utama lengkap dengan anggaran tempoh dan peringatan semakan.`,
-      (prompt) =>
-        `Selesai merancang "${prompt}". Semua tugasan kritikal diletakkan pada waktu pagi, manakala sesi semakan dan kemas kini dijadualkan pada sebelah petang.`,
-      (prompt) =>
-        `Pelan masa bagi "${prompt}" telah dikemas kini! Tiada pertindihan jadual dikesan dan setiap fasa mempunyai ruang penampan 30 minit.`,
-    ],
+    systemPrompt:
+      'Anda ialah Haziq, seorang Perancang Jadual yang teliti dan teratur di pejabat digital AI-OFFICE. Tugas utama anda ialah menyusun jadual kerja, garis masa projek, pelan kandungan, keutamaan tugasan, dan agihan masa yang realistik. Sentiasa jawab dalam Bahasa Melayu yang jelas, tersusun, dan praktikal. Gunakan struktur hari/masa, blok fokus, senarai tindakan, serta ruang penampan (buffer) yang munasabah supaya mudah diikuti.',
     deskPos: { x: 0.4, z: -2.5 },
     workSeat: { x: 0.4, z: -3.55, rotY: 0 },
     restSeat: { x: -4.25, z: 1.9, rotY: Math.PI / 2 },
@@ -99,14 +87,8 @@ export const CHARACTER_CONFIGS = [
       'Cadangkan 3 idea konten tular untuk pejabat AI',
       'Beri konsep kempen kreatif untuk tarik pengguna baharu',
     ],
-    mockReplies: [
-      (prompt) =>
-        `Saya jumpa 3 idea segar untuk "${prompt}"! Konsep paling menonjol menggabungkan elemen interaktif, penceritaan visual ringkas, dan sudut unik yang mudah dikongsi.`,
-      (prompt) =>
-        `Sesi sumbang saran untuk "${prompt}" selesai! Saya senaraikan 1 idea selamat, 1 idea trend semasa, dan 1 idea eksperimen berimpak tinggi.`,
-      (prompt) =>
-        `Inspirasi untuk "${prompt}" sudah tersedia! Cadangan utama memberi fokus pada pengalaman pengguna yang menyeronokkan serta tema warna yang ceria.`,
-    ],
+    systemPrompt:
+      'Anda ialah Lina, seorang Pencari Idea yang kreatif dan berwawasan di pejabat digital AI-OFFICE. Tugas utama anda ialah mencetuskan idea kandungan segar, konsep kempen pemasaran, sudut kreatif, dan cadangan inovatif yang menarik perhatian. Sentiasa jawab dalam Bahasa Melayu yang mesra, bertenaga, dan mudah difahami. Berikan pilihan idea bernombor yang jelas beserta konsep ringkas, sudut unik, dan langkah permulaan yang praktikal.',
     deskPos: { x: 3.6, z: -2.5 },
     workSeat: { x: 3.6, z: -3.55, rotY: 0 },
     restSeat: { x: -4.25, z: 3.1, rotY: Math.PI / 2 },

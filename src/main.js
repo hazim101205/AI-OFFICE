@@ -7,6 +7,10 @@ import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter } from './scene/character.js';
 import { StaffSidebar } from './ui/staffSidebar.js';
+import {
+  generateStaffReply,
+  isApiKeyConfigured,
+} from './services/aiService.js';
 
 const container = document.getElementById('canvas-container');
 
@@ -195,15 +199,14 @@ scene.add(officeRoom.group);
 const furniture = buildFurniture();
 scene.add(furniture.group);
 
-// 8. Bina 3 Karakter Chibi, Panel Status & Panel Sisi Tugas (Fasa 2)
-const TASK_WORK_DURATION_MS = 3000;
+// 8. Bina 3 Karakter Chibi, Panel Status & Panel Sisi Tugas (Fasa 3 — Gemini AI)
+const MIN_DESK_WORK_MS = 450;
 const controlsContainer = document.getElementById('character-controls');
 const buttonsById = new Map();
 const rowsById = new Map();
 const characters = [];
 const charactersById = new Map();
 const activeTasks = new Map();
-const replyCounterById = new Map();
 let selectedCharacter = null;
 let hoveredCharacter = null;
 
@@ -214,19 +217,9 @@ function formatCurrentTime() {
   });
 }
 
-function generateMockReply(character, prompt) {
-  const templates = character.config.mockReplies || [];
-  if (templates.length === 0) {
-    return `Baik! Arahan "${prompt}" telah selesai diproses (simulasi).`;
-  }
-  const count = replyCounterById.get(character.id) || 0;
-  replyCounterById.set(character.id, count + 1);
-  return templates[count % templates.length](prompt);
-}
-
 const staffSidebar = new StaffSidebar({
   onSubmitTask: (character, prompt) => {
-    startTaskSimulation(character, prompt);
+    startAiTask(character, prompt);
   },
   onClose: () => {
     clearCharacterSelection();
@@ -256,25 +249,133 @@ function clearCharacterSelection() {
   updateSelectionHighlights(null);
 }
 
+function clearTaskDelayTimer(task) {
+  if (task && task.finishTimer) {
+    window.clearTimeout(task.finishTimer);
+    task.finishTimer = null;
+  }
+}
+
+function completeAiTask(character, task, result) {
+  if (activeTasks.get(character.id) !== task) return;
+  clearTaskDelayTimer(task);
+  activeTasks.delete(character.id);
+
+  character.setTaskBadge(null);
+  character.showBubble('Tugas siap! Balik ke sofa dulu.', 3200);
+
+  staffSidebar.setTaskState(character.id, null);
+  staffSidebar.addReply(character.id, {
+    prompt: task.prompt,
+    reply: result.text,
+    model: result.model,
+    time: formatCurrentTime(),
+  });
+
+  // Selepas jawapan AI diterima, karakter jalan balik ke sofa (Rehat)
+  character.setMode('rest');
+  syncDeskAndUI(character);
+}
+
+function failAiTask(character, task, error) {
+  if (activeTasks.get(character.id) !== task) return;
+  clearTaskDelayTimer(task);
+  activeTasks.delete(character.id);
+
+  const errorMessage =
+    error?.message ||
+    'Gagal mendapatkan jawapan daripada Gemini AI. Sila cuba lagi.';
+
+  character.setTaskBadge(null);
+  character.showBubble('Maaf, berlaku ralat AI.', 3200);
+
+  staffSidebar.setTaskState(character.id, null);
+  staffSidebar.addReply(character.id, {
+    prompt: task.prompt,
+    reply: errorMessage,
+    time: formatCurrentTime(),
+    isError: true,
+  });
+  staffSidebar.restoreDraftIfEmpty(character.id, task.prompt);
+
+  if (staffSidebar.getSelectedId() === character.id) {
+    staffSidebar.showFormError(errorMessage);
+  }
+
+  // Pulangkan karakter ke sofa supaya tidak tersangkut dalam mod Kerja
+  character.setMode('rest');
+  syncDeskAndUI(character);
+}
+
+function settleTaskIfReady(character, task) {
+  if (activeTasks.get(character.id) !== task) return;
+  if (task.phase !== 'working') return;
+  if (!task.settledResult && !task.settledError) return;
+
+  const elapsedAtDesk = performance.now() - task.workStartedAt;
+  const remaining = Math.max(0, MIN_DESK_WORK_MS - elapsedAtDesk);
+
+  const finalize = () => {
+    if (activeTasks.get(character.id) !== task) return;
+    if (task.settledError) {
+      failAiTask(character, task, task.settledError);
+    } else if (task.settledResult) {
+      completeAiTask(character, task, task.settledResult);
+    }
+  };
+
+  if (remaining > 0) {
+    clearTaskDelayTimer(task);
+    task.finishTimer = window.setTimeout(finalize, remaining);
+  } else {
+    finalize();
+  }
+}
+
 function beginDeskWorkPhase(character, task) {
   task.phase = 'working';
   task.workStartedAt = performance.now();
-  character.setTaskBadge('Kerja 3s...');
+  task.lastReportedSec = 0;
+  character.setTaskBadge('Kerja AI...');
   staffSidebar.setTaskState(character.id, {
     busy: true,
     phase: 'working',
-    progress: 0,
+    elapsedSeconds: 0,
   });
+
+  // Jika panggilan AI sudah selesai semasa karakter berjalan ke meja, selesaikan dengan kemas
+  settleTaskIfReady(character, task);
 }
 
-function startTaskSimulation(character, prompt) {
+function startAiTask(character, prompt) {
   if (activeTasks.has(character.id)) return;
 
+  // Semak kunci API terlebih dahulu supaya ralat dipaparkan terus dengan kemas
+  if (!isApiKeyConfigured()) {
+    const missingKeyMsg =
+      'Kunci API Gemini (VITE_GEMINI_API_KEY) belum ditetapkan. Sila tambah kunci API dalam fail .env dan mulakan semula pelayan Vite.';
+    staffSidebar.restoreDraftIfEmpty(character.id, prompt);
+    staffSidebar.showFormError(missingKeyMsg);
+    staffSidebar.addReply(character.id, {
+      prompt,
+      reply: missingKeyMsg,
+      time: formatCurrentTime(),
+      isError: true,
+    });
+    character.showBubble('Kunci API belum ditetapkan!', 3000);
+    return;
+  }
+
+  const abortController = new AbortController();
   const task = {
     prompt,
     phase: 'walking_to_desk',
     workStartedAt: 0,
-    durationMs: TASK_WORK_DURATION_MS,
+    lastReportedSec: -1,
+    abortController,
+    settledResult: null,
+    settledError: null,
+    finishTimer: null,
   };
   activeTasks.set(character.id, task);
 
@@ -283,7 +384,7 @@ function startTaskSimulation(character, prompt) {
   staffSidebar.setTaskState(character.id, {
     busy: true,
     phase: 'walking_to_desk',
-    progress: 0,
+    elapsedSeconds: 0,
   });
 
   if (character.activity === 'work') {
@@ -293,37 +394,46 @@ function startTaskSimulation(character, prompt) {
     character.setMode('work');
     syncDeskAndUI(character);
   }
+
+  // Jalankan panggilan Gemini REST API mengikut systemPrompt peranan staf
+  generateStaffReply({
+    prompt,
+    systemPrompt: character.config.systemPrompt,
+    signal: abortController.signal,
+  })
+    .then((result) => {
+      if (activeTasks.get(character.id) !== task) return;
+      task.settledResult = result;
+      if (task.phase === 'working') {
+        settleTaskIfReady(character, task);
+      }
+    })
+    .catch((error) => {
+      if (activeTasks.get(character.id) !== task) return;
+      if (error?.code === 'ABORTED') return;
+      task.settledError = error;
+      if (task.phase === 'working') {
+        settleTaskIfReady(character, task);
+      } else {
+        // Jika gagal awal (contohnya ralat rangkaian/kunci API), hentikan terus tanpa menunggu sampai meja
+        failAiTask(character, task, error);
+      }
+    });
 }
 
-function completeTaskSimulation(character, task) {
-  activeTasks.delete(character.id);
-  const reply = generateMockReply(character, task.prompt);
-
-  character.setTaskBadge(null);
-  character.showBubble('Tugas siap! Balik ke sofa dulu.', 3200);
-
-  staffSidebar.setTaskState(character.id, null);
-  staffSidebar.addReply(character.id, {
-    prompt: task.prompt,
-    reply,
-    time: formatCurrentTime(),
-  });
-
-  // Selepas selesai di meja selama 3 saat, karakter jalan balik ke sofa
-  character.setMode('rest');
-  syncDeskAndUI(character);
-}
-
-function cancelTaskSimulation(character) {
+function cancelAiTask(character) {
   const task = activeTasks.get(character.id);
   if (!task) return;
 
+  clearTaskDelayTimer(task);
+  task.abortController.abort();
   activeTasks.delete(character.id);
+
   character.setTaskBadge(null);
   staffSidebar.setTaskState(character.id, null);
   staffSidebar.addReply(character.id, {
     prompt: task.prompt,
-    reply: 'Simulasi tugas dihentikan kerana status staf ditukar kepada Rehat.',
+    reply: 'Tugasan AI dibatalkan kerana status staf ditukar kepada Rehat.',
     time: formatCurrentTime(),
     cancelled: true,
   });
@@ -333,7 +443,7 @@ function syncDeskAndUI(character) {
   // Monitor hanya aktif menyala apabila karakter sedang duduk di meja ('work')
   furniture.setDeskActive(character.id, character.activity === 'work');
 
-  // Apabila karakter sampai di meja untuk tugas aktif, mulakan tempoh kerja 3 saat
+  // Apabila karakter sampai di meja untuk tugas aktif, kekal mod Kerja sepanjang menunggu jawapan API
   const activeTask = activeTasks.get(character.id);
   if (
     activeTask &&
@@ -387,7 +497,7 @@ CHARACTER_CONFIGS.forEach((cfg) => {
   toggleBtn.addEventListener('click', () => {
     const nextMode = character.targetMode === 'work' ? 'rest' : 'work';
     if (nextMode === 'rest') {
-      cancelTaskSimulation(character);
+      cancelAiTask(character);
     }
     character.setMode(nextMode);
     syncDeskAndUI(character);
@@ -409,7 +519,7 @@ document.getElementById('btn-all-work').addEventListener('click', () => {
 
 document.getElementById('btn-all-rest').addEventListener('click', () => {
   characters.forEach((ch) => {
-    cancelTaskSimulation(ch);
+    cancelAiTask(ch);
     ch.setMode('rest');
     syncDeskAndUI(ch);
   });
@@ -535,22 +645,19 @@ function animate() {
   officeRoom.update(elapsed);
   characters.forEach((ch) => ch.update(delta, elapsed));
 
-  // Kemas kini pemasa simulasi tugasan 3 saat bagi setiap staf yang sedang bekerja
+  // Kemas kini paparan masa menunggu jawapan Gemini AI bagi staf yang sedang di meja
   if (activeTasks.size > 0) {
     const now = performance.now();
     for (const [charId, task] of activeTasks.entries()) {
       if (task.phase !== 'working') continue;
-      const elapsedMs = now - task.workStartedAt;
-      const progress = Math.min(1, elapsedMs / task.durationMs);
-      staffSidebar.setTaskState(charId, {
-        busy: true,
-        phase: 'working',
-        progress,
-      });
-
-      if (elapsedMs >= task.durationMs) {
-        const ch = charactersById.get(charId);
-        if (ch) completeTaskSimulation(ch, task);
+      const elapsedSeconds = Math.floor((now - task.workStartedAt) / 1000);
+      if (elapsedSeconds !== task.lastReportedSec) {
+        task.lastReportedSec = elapsedSeconds;
+        staffSidebar.setTaskState(charId, {
+          busy: true,
+          phase: 'working',
+          elapsedSeconds,
+        });
       }
     }
   }
@@ -565,6 +672,11 @@ animate();
 // Bersihkan konteks WebGL bila Vite HMR reload supaya tidak berlaku skrin putih
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    for (const task of activeTasks.values()) {
+      clearTaskDelayTimer(task);
+      task.abortController.abort();
+    }
+    activeTasks.clear();
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('keydown', handleKeyDown);

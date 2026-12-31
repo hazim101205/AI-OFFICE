@@ -98,7 +98,7 @@ body,
 }
 
 #app.sidebar-open .control-panel {
-  right: 396px;
+  right: 416px;
 }
 
 .panel-header {
@@ -388,7 +388,7 @@ body,
 }
 
 /* =========================================================
-   Panel Sisi (Sidebar) Tugas Staf — Fasa 2
+   Panel Sisi (Sidebar) Tugas Staf — Fasa 3
    ========================================================= */
 .staff-sidebar {
   --staff-accent: #38bdf8;
@@ -397,7 +397,7 @@ body,
   right: 14px;
   bottom: 14px;
   z-index: 30;
-  width: 368px;
+  width: 388px;
   max-width: calc(100vw - 28px);
   display: flex;
   flex-direction: column;
@@ -650,7 +650,7 @@ body,
   filter: saturate(0.75);
 }
 
-/* Kad Penunjuk Kemajuan Simulasi 3 Saat */
+/* Kad Penunjuk Kemajuan Panggilan Gemini AI */
 .progress-card {
   background: rgba(56, 189, 248, 0.11);
   border-color: rgba(56, 189, 248, 0.35);
@@ -712,7 +712,7 @@ body,
   }
 }
 
-/* Senarai Mesej Jawapan Olok-olok */
+/* Senarai Jawapan AI & Log Tugas */
 .reply-section {
   display: flex;
   flex-direction: column;
@@ -778,10 +778,21 @@ body,
   background: rgba(30, 41, 59, 0.85);
 }
 
+.reply-card.is-error {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: rgba(127, 29, 29, 0.24);
+}
+
+.reply-card.is-cancelled {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(120, 53, 15, 0.2);
+}
+
 .reply-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
 }
 
@@ -793,22 +804,210 @@ body,
   color: #86efac;
 }
 
+.reply-badge.is-error {
+  color: #fca5a5;
+}
+
+.reply-badge.is-cancelled {
+  color: #fcd34d;
+}
+
 .reply-time {
   font-size: 0.68rem;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .reply-prompt {
   font-size: 0.75rem;
   color: #93c5fd;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   line-height: 1.4;
+  word-break: break-word;
 }
 
 .reply-message {
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   color: #f1f5f9;
+  line-height: 1.58;
+  word-break: break-word;
+}
+
+.reply-message.is-plain {
+  white-space: pre-wrap;
+}
+
+/* Penggayaan Jawapan Markdown yang Kemas */
+.reply-message .md-p {
+  margin: 0 0 8px;
+}
+
+.reply-message .md-p:last-child,
+.reply-message .md-list:last-child,
+.reply-message .md-quote:last-child,
+.reply-message .md-code-block:last-child,
+.reply-message .md-table-wrap:last-child {
+  margin-bottom: 0;
+}
+
+.reply-message .md-heading {
+  color: #ffffff;
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 12px 0 6px;
+}
+
+.reply-message .md-heading:first-child {
+  margin-top: 0;
+}
+
+.reply-message .md-h1 {
+  font-size: 0.96rem;
+}
+
+.reply-message .md-h2 {
+  font-size: 0.9rem;
+  color: #e0f2fe;
+}
+
+.reply-message .md-h3,
+.reply-message .md-h4 {
+  font-size: 0.85rem;
+  color: #bae6fd;
+}
+
+.reply-message strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.reply-message em {
+  color: #e2e8f0;
+  font-style: italic;
+}
+
+.reply-message .md-hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 10px 0;
+}
+
+.reply-message .md-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reply-message .md-list li::marker {
+  color: var(--staff-accent);
+}
+
+.reply-message .md-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--staff-accent);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 0 8px 8px 0;
+  color: #cbd5e1;
+}
+
+.reply-message .md-inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 0.76rem;
+  color: #7dd3fc;
+}
+
+.reply-message .md-code-block {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow-x: auto;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 0.75rem;
   line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.reply-message .md-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.reply-message .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.reply-message .md-table th,
+.reply-message .md-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.reply-message .md-table th {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.reply-message .md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.reply-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.copy-reply-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease,
+    transform 0.12s ease;
+}
+
+.copy-reply-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #f8fafc;
+}
+
+.copy-reply-btn:active {
+  transform: scale(0.97);
+}
+
+.copy-reply-btn.is-copied {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(34, 197, 94, 0.52);
+  color: #86efac;
+}
+
+.copy-reply-btn.is-copy-failed {
+  background: rgba(248, 113, 113, 0.2);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
 }
 
 @keyframes fadeSlideIn {

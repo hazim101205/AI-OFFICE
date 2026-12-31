@@ -1,9 +1,35 @@
+import {
+  renderMarkdownToHtml,
+  markdownToCleanText,
+} from './markdownRenderer.js';
+
 /**
- * Menguruskan Panel Sisi (Sidebar) tugas staf untuk Fasa 2.
+ * Menguruskan Panel Sisi (Sidebar) tugas staf untuk Fasa 3.
  * Memaparkan Nama Staf, Peranan, Status semasa (Kerja/Rehat),
- * kotak input arahan, butang 'Hantar Tugas', penunjuk simulasi 3 saat,
- * dan senarai mesej jawapan olok-olok bagi setiap staf.
+ * kotak input arahan, butang 'Hantar Tugas', penunjuk panggilan AI,
+ * dan senarai jawapan penuh AI bersama butang 'Salin Jawapan'.
  */
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+
+  const helper = document.createElement('textarea');
+  helper.value = text;
+  helper.setAttribute('readonly', '');
+  helper.style.position = 'fixed';
+  helper.style.top = '-9999px';
+  helper.style.opacity = '0';
+  document.body.appendChild(helper);
+  helper.select();
+  const ok = document.execCommand('copy');
+  helper.remove();
+  if (!ok) {
+    throw new Error('Gagal menyalin teks ke papan keratan.');
+  }
+}
+
 export class StaffSidebar {
   constructor({ onSubmitTask, onClose }) {
     this.onSubmitTask = onSubmitTask;
@@ -73,13 +99,12 @@ export class StaffSidebar {
 
       const prompt = this.inputEl.value.trim();
       if (!prompt) {
-        this.errorEl.textContent = 'Sila taip arahan tugas terlebih dahulu.';
-        this.errorEl.hidden = false;
+        this.showFormError('Sila taip arahan tugas terlebih dahulu.');
         this.inputEl.focus();
         return;
       }
 
-      this.errorEl.hidden = true;
+      this.clearFormError();
       this.draftById.set(this.currentCharacter.id, '');
       this.inputEl.value = '';
 
@@ -97,6 +122,31 @@ export class StaffSidebar {
     return this.currentCharacter ? this.currentCharacter.id : null;
   }
 
+  showFormError(message) {
+    this.errorEl.textContent = message;
+    this.errorEl.hidden = false;
+  }
+
+  clearFormError() {
+    this.errorEl.textContent = '';
+    this.errorEl.hidden = true;
+  }
+
+  restoreDraftIfEmpty(characterId, prompt) {
+    if (!prompt) return;
+    const existingDraft = this.draftById.get(characterId) || '';
+    if (!existingDraft.trim()) {
+      this.draftById.set(characterId, prompt);
+      if (
+        this.currentCharacter &&
+        this.currentCharacter.id === characterId &&
+        !this.inputEl.value.trim()
+      ) {
+        this.inputEl.value = prompt;
+      }
+    }
+  }
+
   open(character) {
     const isSwitching =
       !this.currentCharacter || this.currentCharacter.id !== character.id;
@@ -109,7 +159,7 @@ export class StaffSidebar {
     if (isSwitching) {
       this._renderStaticProfile(character);
       this.inputEl.value = this.draftById.get(character.id) || '';
-      this.errorEl.hidden = true;
+      this.clearFormError();
     }
 
     this.syncCharacter(character);
@@ -146,6 +196,7 @@ export class StaffSidebar {
 
     if (this.currentCharacter && this.currentCharacter.id === characterId) {
       this._renderHistory(characterId);
+      this.replyListEl.scrollTop = 0;
     }
   }
 
@@ -166,7 +217,7 @@ export class StaffSidebar {
         'Menerima arahan — sedang berjalan ke meja kerja...';
     } else if (taskState && taskState.phase === 'working') {
       this.activityDetailEl.textContent =
-        'Sedang menaip & menyiapkan arahan di meja (3 saat)...';
+        'Sedang memproses arahan bersama Gemini AI di meja kerja...';
     } else if (character.activity === 'walking') {
       this.activityDetailEl.textContent =
         character.targetMode === 'work'
@@ -178,29 +229,28 @@ export class StaffSidebar {
       this.activityDetailEl.textContent = 'Sedang berehat santai di sofa.';
     }
 
-    // Kemas kini keadaan butang 'Hantar Tugas' & penunjuk kemajuan
+    // Kemas kini keadaan butang 'Hantar Tugas' & penunjuk kemajuan AI
     if (taskState && taskState.busy) {
       this.sendBtn.disabled = true;
       this.sendBtn.classList.add('is-busy');
       this.sendBtnTextEl.textContent =
         taskState.phase === 'working'
-          ? 'Menyiapkan Tugas...'
+          ? 'Menjana Jawapan AI...'
           : 'Menuju ke Meja...';
 
       this.progressCardEl.hidden = false;
-      this.progressLabelEl.textContent =
-        taskState.phase === 'working'
-          ? 'Memproses arahan di meja (3 saat)...'
-          : `${character.config.name} sedang berjalan ke meja...`;
-
       if (taskState.phase === 'working') {
-        const pct = Math.min(100, Math.max(4, Math.round((taskState.progress || 0) * 100)));
-        this.progressBarEl.classList.remove('is-indeterminate');
-        this.progressBarEl.style.width = `${pct}%`;
+        const elapsedText =
+          typeof taskState.elapsedSeconds === 'number' && taskState.elapsedSeconds > 0
+            ? ` (${taskState.elapsedSeconds}s)`
+            : '';
+        this.progressLabelEl.textContent = `Menunggu jawapan Gemini AI...${elapsedText}`;
       } else {
-        this.progressBarEl.classList.add('is-indeterminate');
-        this.progressBarEl.style.width = '38%';
+        this.progressLabelEl.textContent = `${character.config.name} sedang berjalan ke meja...`;
       }
+
+      this.progressBarEl.classList.add('is-indeterminate');
+      this.progressBarEl.style.width = '38%';
     } else {
       this.sendBtn.disabled = false;
       this.sendBtn.classList.remove('is-busy');
@@ -234,7 +284,7 @@ export class StaffSidebar {
       chip.addEventListener('click', () => {
         this.inputEl.value = sample;
         this.draftById.set(character.id, sample);
-        this.errorEl.hidden = true;
+        this.clearFormError();
         this.inputEl.focus();
       });
       this.quickPromptsEl.appendChild(chip);
@@ -249,7 +299,7 @@ export class StaffSidebar {
       this.replyListEl.innerHTML = `
         <div class="reply-empty">
           Belum ada tugas dihantar. Taip arahan di atas dan tekan
-          <strong>Hantar Tugas</strong> untuk mula simulasi.
+          <strong>Hantar Tugas</strong> untuk mendapatkan jawapan Gemini AI.
         </div>
       `;
       return;
@@ -258,14 +308,28 @@ export class StaffSidebar {
     this.replyListEl.innerHTML = '';
     list.forEach((item, index) => {
       const card = document.createElement('article');
-      card.className = index === 0 ? 'reply-card is-latest' : 'reply-card';
+      const cardClasses = ['reply-card'];
+      if (index === 0) cardClasses.push('is-latest');
+      if (item.isError) cardClasses.push('is-error');
+      if (item.cancelled) cardClasses.push('is-cancelled');
+      card.className = cardClasses.join(' ');
 
       const meta = document.createElement('div');
       meta.className = 'reply-meta';
 
       const badge = document.createElement('span');
       badge.className = 'reply-badge';
-      badge.textContent = item.cancelled ? 'Dibatalkan' : 'Selesai · Simulasi';
+      if (item.isError) {
+        badge.classList.add('is-error');
+        badge.textContent = 'Ralat AI';
+      } else if (item.cancelled) {
+        badge.classList.add('is-cancelled');
+        badge.textContent = 'Dibatalkan';
+      } else {
+        badge.textContent = item.model
+          ? `Selesai · ${item.model}`
+          : 'Selesai · Gemini AI';
+      }
 
       const time = document.createElement('span');
       time.className = 'reply-time';
@@ -276,11 +340,50 @@ export class StaffSidebar {
       promptBox.className = 'reply-prompt';
       promptBox.textContent = `Arahan: "${item.prompt}"`;
 
-      const messageBox = document.createElement('p');
+      const messageBox = document.createElement('div');
       messageBox.className = 'reply-message';
-      messageBox.textContent = item.reply;
+      if (item.isError || item.cancelled) {
+        messageBox.classList.add('is-plain');
+        messageBox.textContent = item.reply;
+      } else {
+        messageBox.innerHTML = renderMarkdownToHtml(item.reply);
+      }
 
       card.append(meta, promptBox, messageBox);
+
+      // Tambah butang 'Salin Jawapan' bagi jawapan AI yang berjaya
+      if (!item.isError && !item.cancelled && item.reply) {
+        const actions = document.createElement('div');
+        actions.className = 'reply-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'copy-reply-btn';
+        copyBtn.textContent = 'Salin Jawapan';
+
+        let resetTimer = null;
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await copyTextToClipboard(markdownToCleanText(item.reply));
+            copyBtn.textContent = 'Disalin!';
+            copyBtn.classList.add('is-copied');
+            copyBtn.classList.remove('is-copy-failed');
+          } catch {
+            copyBtn.textContent = 'Gagal Salin';
+            copyBtn.classList.add('is-copy-failed');
+          }
+
+          if (resetTimer) window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(() => {
+            copyBtn.textContent = 'Salin Jawapan';
+            copyBtn.classList.remove('is-copied', 'is-copy-failed');
+          }, 2000);
+        });
+
+        actions.appendChild(copyBtn);
+        card.appendChild(actions);
+      }
+
       this.replyListEl.appendChild(card);
     });
   }
