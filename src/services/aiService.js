@@ -1,5 +1,6 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const NETLIFY_GEMINI_ENDPOINT = '/.netlify/functions/gemini';
+const NETLIFY_GEMINI_ENDPOINT = '/api/gemini';
+const FRONTEND_REQUEST_TIMEOUT_MS = 90000;
 const FALLBACK_HTTP_STATUSES = new Set([404, 429, 503]);
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
@@ -22,9 +23,9 @@ const TIER_FALLBACK_ORDER = {
 export const DEFAULT_GEMINI_MODEL = TIER_DEFAULT_MODELS.flash;
 
 export const DEV_WORKSPACE_NOTICE =
-  'Mod pembangunan lokal (tanpa Netlify Function): Alat Google Workspace (Drive, Calendar & Tasks) aktif di laman Netlify atau apabila dijalankan melalui bunx netlify dev.';
+  'Mod pembangunan lokal (tanpa Netlify Edge Function): Alat Google Workspace (Drive, Calendar & Tasks) aktif di laman Netlify atau apabila dijalankan melalui bunx netlify dev.';
 
-let netlifyFunctionMissingInDev = false;
+let netlifyEdgeMissingInDev = false;
 
 export function normalizeModelTier(rawTier) {
   if (typeof rawTier === 'string') {
@@ -170,7 +171,7 @@ export function getGeminiApiKey() {
 
 /**
  * Menyemak sama ada integrasi API Gemini sedia digunakan.
- * Dalam mod PROD, kunci API diurus di pelayan melalui /.netlify/functions/gemini.
+ * Dalam mod PROD, kunci API diurus di pelayan melalui Netlify Edge Function (/api/gemini).
  */
 export function isApiKeyConfigured() {
   if (import.meta.env.PROD) {
@@ -246,7 +247,7 @@ function extractReplyText(data) {
 }
 
 /**
- * Mod Produksi (Netlify) & `bunx netlify dev`: hantar permintaan ke Netlify Serverless Function
+ * Mod Produksi (Netlify) & `bunx netlify dev`: hantar permintaan ke Netlify Edge Function (/api/gemini)
  * berserta konteks roomKey, staffName, dan nowIso (+08:00) tanpa kunci API di pelayar web.
  */
 async function callNetlifyGeminiFunction({
@@ -275,6 +276,24 @@ async function callNetlifyGeminiFunction({
     requestBody.model = model;
   }
 
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, FRONTEND_REQUEST_TIMEOUT_MS);
+
+  const handleExternalAbort = () => timeoutController.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timeoutTimer);
+      throw new AIServiceError('Permintaan AI telah dibatalkan.', {
+        code: 'ABORTED',
+      });
+    }
+    signal.addEventListener('abort', handleExternalAbort, { once: true });
+  }
+
   let response;
   try {
     response = await fetch(NETLIFY_GEMINI_ENDPOINT, {
@@ -283,10 +302,16 @@ async function callNetlifyGeminiFunction({
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(requestBody),
-      signal,
+      signal: timeoutController.signal,
     });
   } catch (err) {
     if (err?.name === 'AbortError') {
+      if (timedOut) {
+        throw new AIServiceError(
+          'Permintaan ke pelayan AI melebihi had masa menunggu (90 saat). Sila cuba semula.',
+          { code: 'TIMEOUT', cause: err }
+        );
+      }
       throw new AIServiceError('Permintaan AI telah dibatalkan.', {
         code: 'ABORTED',
         cause: err,
@@ -296,6 +321,11 @@ async function callNetlifyGeminiFunction({
       'Gagal menghubungi pelayan AI. Sila semak sambungan internet anda dan cuba lagi.',
       { code: 'NETWORK_ERROR', cause: err }
     );
+  } finally {
+    clearTimeout(timeoutTimer);
+    if (signal) {
+      signal.removeEventListener('abort', handleExternalAbort);
+    }
   }
 
   let data = null;
@@ -310,7 +340,7 @@ async function callNetlifyGeminiFunction({
       typeof data?.error === 'string' && data.error.trim()
         ? data.error.trim()
         : response.status === 404
-          ? 'Endpoint serverless /.netlify/functions/gemini tidak ditemui. Pastikan projek dihoskan di Netlify.'
+          ? 'Endpoint Netlify Edge Function /api/gemini tidak ditemui. Pastikan projek dihoskan di Netlify.'
           : `Permintaan pelayan AI gagal (Kod ${response.status}). Sila cuba semula sebentar lagi.`;
 
     throw new AIServiceError(serverMessage, {
@@ -491,8 +521,8 @@ async function callDirectGeminiApi({
 
 /**
  * Menghantar arahan tugas kepada Gemini AI berserta konteks bilik & masa Malaysia (+08:00).
- * - Mod produksi (import.meta.env.PROD): melalui /.netlify/functions/gemini (menyokong Google Workspace Function Calling).
- * - Mod pembangunan (import.meta.env.DEV): cuba /.netlify/functions/gemini dahulu (untuk bunx netlify dev);
+ * - Mod produksi (import.meta.env.PROD): melalui Netlify Edge Function /api/gemini (menyokong Google Workspace Function Calling).
+ * - Mod pembangunan (import.meta.env.DEV): cuba /api/gemini dahulu (untuk bunx netlify dev);
  *   jika tiada (404 pada Vite biasa), jatuh ke panggilan terus VITE_GEMINI_API_KEY bersama nota kecil Workspace.
  *
  * @param {object} options
@@ -549,16 +579,16 @@ export async function generateStaffReply({
   }
 
   if (import.meta.env.DEV) {
-    if (!netlifyFunctionMissingInDev) {
+    if (!netlifyEdgeMissingInDev) {
       try {
         return await callNetlifyGeminiFunction(requestArgs);
       } catch (err) {
         if (err?.code === 'ABORTED') {
           throw err;
         }
-        // Pada Vite biasa tanpa `bunx netlify dev`, endpoint /.netlify/functions/gemini memulangkan 404
+        // Pada Vite biasa tanpa `bunx netlify dev`, endpoint /api/gemini memulangkan 404
         if (err?.status === 404) {
-          netlifyFunctionMissingInDev = true;
+          netlifyEdgeMissingInDev = true;
         } else {
           throw err;
         }

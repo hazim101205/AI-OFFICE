@@ -1,22 +1,10 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MAX_TOOL_TURNS = 4;
+const MAX_TOOL_TURNS = 6;
 const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503]);
 
-const FUNCTION_TIME_BUDGET_MS = 9000;
-const PRO_TIMEOUT_MS = 5500;
-const FLASH_TIMEOUT_MS = 5500;
-const LITE_TIMEOUT_MS = 4500;
-const MIN_FALLBACK_REMAINING_MS = 3000;
-const MIN_ATTEMPT_TIMEOUT_MS = 1200;
-const SAFETY_BUFFER_MS = 350;
-const BRIDGE_TOOL_TIMEOUT_MS = 7000;
-
-const DRIVE_TOOL_NAMES = new Set([
-  'list_drive_files',
-  'search_drive_files',
-  'read_drive_file',
-  'create_drive_doc',
-]);
+// Had keselamatan panjang untuk Netlify Edge Functions (bebas had 10 saat)
+const GEMINI_SAFETY_TIMEOUT_MS = 35000;
+const BRIDGE_SAFETY_TIMEOUT_MS = 35000;
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_TEMPERATURE = 0.5;
@@ -34,6 +22,21 @@ const TIER_FALLBACK_ORDER = {
   flash: ['flash', 'lite'],
   lite: ['lite'],
 };
+
+const STAFF_DEFAULT_PROFILES = {
+  sjk: { defaultModelTier: 'pro', temperature: 0.35 },
+  personal: { defaultModelTier: 'pro', temperature: 0.4 },
+  srm: { defaultModelTier: 'flash', temperature: 0.35 },
+  studio: { defaultModelTier: 'flash', temperature: 0.8 },
+  media: { defaultModelTier: 'flash', temperature: 0.6 },
+};
+
+const DRIVE_TOOL_NAMES = new Set([
+  'list_drive_files',
+  'search_drive_files',
+  'read_drive_file',
+  'create_drive_doc',
+]);
 
 const PLACEHOLDER_KEYS = new Set([
   'masukkan_kunci_api_gemini_anda',
@@ -248,8 +251,46 @@ const ALLOWED_TOOL_NAMES = new Set(
   WORKSPACE_TOOL_DECLARATIONS.map((decl) => decl.name)
 );
 
+function getEnv(name) {
+  try {
+    if (
+      typeof Netlify !== 'undefined' &&
+      Netlify?.env &&
+      typeof Netlify.env.get === 'function'
+    ) {
+      const value = Netlify.env.get(name);
+      if (typeof value === 'string') return value.trim();
+    }
+  } catch {
+    // Abaikan jika Netlify.env tidak tersedia
+  }
+
+  try {
+    if (
+      typeof Deno !== 'undefined' &&
+      Deno?.env &&
+      typeof Deno.env.get === 'function'
+    ) {
+      const value = Deno.env.get(name);
+      if (typeof value === 'string') return value.trim();
+    }
+  } catch {
+    // Abaikan jika Deno.env tidak tersedia
+  }
+
+  if (
+    typeof process !== 'undefined' &&
+    process?.env &&
+    typeof process.env[name] === 'string'
+  ) {
+    return process.env[name].trim();
+  }
+
+  return '';
+}
+
 function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), {
+  return Response.json(body, {
     status,
     headers: JSON_HEADERS,
   });
@@ -364,55 +405,57 @@ function sanitizeModelName(value) {
   return /^[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : '';
 }
 
-function normalizeModelTier(rawTier) {
+function normalizeModelTier(rawTier, fallbackTier = 'flash') {
   if (typeof rawTier === 'string') {
     const clean = rawTier.trim().toLowerCase();
     if (clean === 'pro' || clean === 'smart') return 'pro';
     if (clean === 'flash' || clean === 'fast') return 'flash';
     if (clean === 'lite') return 'lite';
   }
-  return 'flash';
+  return fallbackTier;
 }
 
-function resolveTemperature(rawValue) {
+function resolveTemperature(rawValue, fallbackTemperature = DEFAULT_TEMPERATURE) {
   const num =
     typeof rawValue === 'number'
       ? rawValue
       : typeof rawValue === 'string' && rawValue.trim() !== ''
         ? Number(rawValue)
         : NaN;
-  if (!Number.isFinite(num)) {
-    return DEFAULT_TEMPERATURE;
-  }
-  const clamped = Math.min(MAX_TEMPERATURE, Math.max(MIN_TEMPERATURE, num));
+  const base = Number.isFinite(num) ? num : fallbackTemperature;
+  const clamped = Math.min(MAX_TEMPERATURE, Math.max(MIN_TEMPERATURE, base));
   return Math.round(clamped * 100) / 100;
 }
 
 function resolveModelForTier(tier) {
-  const envGeneric = sanitizeModelName(process.env.GEMINI_MODEL);
+  const envGeneric = sanitizeModelName(getEnv('GEMINI_MODEL'));
   if (tier === 'pro') {
     return (
-      sanitizeModelName(process.env.GEMINI_MODEL_PRO) ||
+      sanitizeModelName(getEnv('GEMINI_MODEL_PRO')) ||
       envGeneric ||
       TIER_DEFAULT_MODELS.pro
     );
   }
   if (tier === 'flash') {
     return (
-      sanitizeModelName(process.env.GEMINI_MODEL_FLASH) ||
+      sanitizeModelName(getEnv('GEMINI_MODEL_FLASH')) ||
       envGeneric ||
       TIER_DEFAULT_MODELS.flash
     );
   }
   return (
-    sanitizeModelName(process.env.GEMINI_MODEL_LITE) ||
+    sanitizeModelName(getEnv('GEMINI_MODEL_LITE')) ||
     envGeneric ||
     TIER_DEFAULT_MODELS.lite
   );
 }
 
-function resolveModelCandidates({ requestedModel, modelTier }) {
-  const requestedTier = normalizeModelTier(modelTier);
+function resolveModelCandidates({ requestedModel, modelTier, roomKey }) {
+  const staffProfile = STAFF_DEFAULT_PROFILES[roomKey] || null;
+  const requestedTier = normalizeModelTier(
+    modelTier,
+    staffProfile?.defaultModelTier || 'flash'
+  );
   const explicitModel = sanitizeModelName(requestedModel);
   const tierChain = TIER_FALLBACK_ORDER[requestedTier] || ['flash', 'lite'];
 
@@ -439,6 +482,7 @@ function resolveModelCandidates({ requestedModel, modelTier }) {
 
   return {
     requestedTier,
+    staffProfile,
     candidates,
   };
 }
@@ -505,28 +549,47 @@ function stripCrossModelThoughtMetadata(payload) {
   };
 }
 
-function computeAttemptTimeoutMs({
-  candidate,
-  idx,
-  totalCandidates,
-  remainingBudgetMs,
+async function callGeminiGenerateContent({
+  endpoint,
+  apiKey,
+  payload,
+  timeoutMs = GEMINI_SAFETY_TIMEOUT_MS,
 }) {
-  const usableMs = Math.max(0, remainingBudgetMs - SAFETY_BUFFER_MS);
-  if (usableMs <= 0) return 0;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  const isLastCandidate = idx >= totalCandidates - 1;
-  if (isLastCandidate) {
-    return usableMs;
+  let upstreamResponse;
+  try {
+    upstreamResponse = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const timedOut = controller.signal.aborted || err?.name === 'AbortError';
+    return {
+      timedOut,
+      networkError: !timedOut,
+      errorMessage: timedOut
+        ? `Had keselamatan ${Math.round(timeoutMs / 1000)}s dicapai sebelum respons diterima.`
+        : err?.message || 'Ralat rangkaian semasa menghubungi Gemini API.',
+    };
+  } finally {
+    clearTimeout(timer);
   }
 
-  const tierCap =
-    candidate.tier === 'pro'
-      ? PRO_TIMEOUT_MS
-      : candidate.tier === 'flash'
-        ? FLASH_TIMEOUT_MS
-        : LITE_TIMEOUT_MS;
+  let data = null;
+  try {
+    data = await upstreamResponse.json();
+  } catch {
+    data = null;
+  }
 
-  return Math.min(tierCap, usableMs);
+  return { upstreamResponse, data };
 }
 
 async function callGeminiWithFallback({
@@ -534,7 +597,6 @@ async function callGeminiWithFallback({
   startIndex = 0,
   apiKey,
   payload,
-  getRemainingBudgetMs,
   thinkingConfigUnsupportedModels,
   lastSuccessfulModel = '',
 }) {
@@ -543,21 +605,6 @@ async function callGeminiWithFallback({
 
   for (let idx = startIndex; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx];
-    const remainingMs = getRemainingBudgetMs();
-    const attemptTimeoutMs = computeAttemptTimeoutMs({
-      candidate,
-      idx,
-      totalCandidates: candidates.length,
-      remainingBudgetMs: remainingMs,
-    });
-
-    if (attemptTimeoutMs <= 0) {
-      console.error(
-        `[gemini] Bajet masa keseluruhan hampir tamat (baki ${remainingMs}ms) sebelum mencuba model "${candidate.model}".`
-      );
-      break;
-    }
-
     const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(candidate.model)}:generateContent`;
     const thinkingConfig = thinkingConfigUnsupportedModels.has(candidate.model)
       ? null
@@ -570,7 +617,7 @@ async function callGeminiWithFallback({
       endpoint,
       apiKey,
       payload: activePayload,
-      timeoutMs: attemptTimeoutMs,
+      timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
     });
 
     // Jika Gemini API menolak parameter thinkingConfig dengan status 400, ulang model sama tanpa thinkingConfig
@@ -586,30 +633,20 @@ async function callGeminiWithFallback({
       if (!isApiKeyErr) {
         thinkingConfigUnsupportedModels.add(candidate.model);
         console.error(
-          `[gemini] Model "${candidate.model}" menolak thinkingConfig (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang panggilan yang sama tanpa thinkingConfig.`
+          `[gemini-edge] Model "${candidate.model}" menolak thinkingConfig (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang panggilan yang sama tanpa thinkingConfig.`
         );
         usedThinkingConfig = false;
         activePayload = payload;
-
-        const retryTimeoutMs = computeAttemptTimeoutMs({
-          candidate,
-          idx,
-          totalCandidates: candidates.length,
-          remainingBudgetMs: getRemainingBudgetMs(),
+        result = await callGeminiGenerateContent({
+          endpoint,
+          apiKey,
+          payload: activePayload,
+          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
         });
-
-        if (retryTimeoutMs > 250) {
-          result = await callGeminiGenerateContent({
-            endpoint,
-            apiKey,
-            payload: activePayload,
-            timeoutMs: retryTimeoutMs,
-          });
-        }
       }
     }
 
-    // Jika beralih ke model sandaran yang berbeza di tengah gelung alat & model baharu tolak thoughtSignature (400), cuba sekali tanpa thoughtSignature silang model
+    // Jika beralih ke model sandaran yang berbeza di tengah gelung alat & model baharu menolak thoughtSignature silang-model (400)
     if (
       !result.timedOut &&
       !result.networkError &&
@@ -622,30 +659,21 @@ async function callGeminiWithFallback({
       const apiMsg = result.data?.error?.message || '';
       if (!/api key/i.test(apiMsg)) {
         console.error(
-          `[gemini] Model sandaran "${candidate.model}" memulangkan HTTP 400 pada sejarah silang-model (${apiMsg || 'tiada mesej'}). Mengulang tanpa metadata thought silang-model.`
+          `[gemini-edge] Model sandaran "${candidate.model}" memulangkan HTTP 400 pada sejarah silang-model (${apiMsg || 'tiada mesej'}). Mengulang tanpa metadata thought silang-model.`
         );
-        const retryTimeoutMs = computeAttemptTimeoutMs({
-          candidate,
-          idx,
-          totalCandidates: candidates.length,
-          remainingBudgetMs: getRemainingBudgetMs(),
+        result = await callGeminiGenerateContent({
+          endpoint,
+          apiKey,
+          payload: stripCrossModelThoughtMetadata(activePayload),
+          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
         });
-        if (retryTimeoutMs > 250) {
-          result = await callGeminiGenerateContent({
-            endpoint,
-            apiKey,
-            payload: stripCrossModelThoughtMetadata(activePayload),
-            timeoutMs: retryTimeoutMs,
-          });
-        }
       }
     }
 
     if (result.timedOut || result.networkError) {
       const reason = result.timedOut ? 'TIMEOUT' : 'NETWORK_ERROR';
-      const remainingAfterFailure = getRemainingBudgetMs();
       console.error(
-        `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage} (baki bajet: ${remainingAfterFailure}ms)`
+        `[gemini-edge] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage}`
       );
       attemptedModels.push({
         model: candidate.model,
@@ -660,37 +688,11 @@ async function callGeminiWithFallback({
         candidate,
         candidateIndex: idx,
         attemptedModels,
-        remainingBudgetMs: remainingAfterFailure,
       };
-
-      // Jika timeout dan baki bajet keseluruhan fungsi < 3000ms, hentikan fallback serta-merta
-      if (result.timedOut && remainingAfterFailure < MIN_FALLBACK_REMAINING_MS) {
-        console.error(
-          `[gemini] Baki masa fungsi (${remainingAfterFailure}ms) < ${MIN_FALLBACK_REMAINING_MS}ms selepas timeout pada "${candidate.model}". Menghentikan rantaian fallback.`
-        );
-        return {
-          ...lastResult,
-          stoppedForLowBudget: true,
-        };
-      }
-
-      // Jika model pro mengalami timeout, terus lompat ke lite (langkau flash) supaya sempat membalas
-      if (result.timedOut && candidate.tier === 'pro' && idx < candidates.length - 1) {
-        const liteIdx = candidates.findIndex(
-          (item, pos) => pos > idx && item.tier === 'lite'
-        );
-        if (liteIdx !== -1) {
-          console.error(
-            `[gemini] Model pro "${candidate.model}" timeout (baki bajet: ${remainingAfterFailure}ms). Melompat terus ke model lite "${candidates[liteIdx].model}" (melangkau flash).`
-          );
-          idx = liteIdx - 1;
-          continue;
-        }
-      }
 
       if (idx < candidates.length - 1) {
         console.error(
-          `[gemini] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
+          `[gemini-edge] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
         );
         continue;
       }
@@ -712,7 +714,7 @@ async function callGeminiWithFallback({
     const isInvalidApiKey = status === 400 && /api key/i.test(apiMessage);
 
     console.error(
-      `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [HTTP ${status}]: ${apiMessage || 'tiada mesej API'} (baki bajet: ${getRemainingBudgetMs()}ms)`
+      `[gemini-edge] Model "${candidate.model}" (tier=${candidate.tier}) gagal [HTTP ${status}]: ${apiMessage || 'tiada mesej API'}`
     );
 
     attemptedModels.push({
@@ -735,7 +737,7 @@ async function callGeminiWithFallback({
       idx < candidates.length - 1
     ) {
       console.error(
-        `[gemini] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
+        `[gemini-edge] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
       );
       continue;
     }
@@ -747,14 +749,8 @@ async function callGeminiWithFallback({
 }
 
 function getWorkspaceBridgeConfig() {
-  const url =
-    typeof process.env.WORKSPACE_BRIDGE_URL === 'string'
-      ? process.env.WORKSPACE_BRIDGE_URL.trim()
-      : '';
-  const secret =
-    typeof process.env.WORKSPACE_BRIDGE_SECRET === 'string'
-      ? process.env.WORKSPACE_BRIDGE_SECRET.trim()
-      : '';
+  const url = getEnv('WORKSPACE_BRIDGE_URL');
+  const secret = getEnv('WORKSPACE_BRIDGE_SECRET');
 
   const isValidUrl =
     Boolean(url) &&
@@ -955,7 +951,7 @@ function summarizeActionExecution(action, args, bridgeResult, ok) {
 
 async function executeWorkspaceBridgeTool(
   bridgeConfig,
-  { action, roomKey, args, timeoutMs = BRIDGE_TOOL_TIMEOUT_MS }
+  { action, roomKey, args, timeoutMs = BRIDGE_SAFETY_TIMEOUT_MS }
 ) {
   const isDriveAction = DRIVE_TOOL_NAMES.has(action);
 
@@ -975,8 +971,7 @@ async function executeWorkspaceBridgeTool(
 
   const cleanArgs = args && typeof args === 'object' ? args : {};
   const controller = new AbortController();
-  const safeTimeout = Math.max(800, Math.min(BRIDGE_TOOL_TIMEOUT_MS, timeoutMs));
-  const timer = setTimeout(() => controller.abort(), safeTimeout);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let bridgeResponse;
   try {
@@ -998,14 +993,14 @@ async function executeWorkspaceBridgeTool(
     const isTimeout = controller.signal.aborted || err?.name === 'AbortError';
     const sourceLabel = isDriveAction ? 'Google Drive' : 'Google Workspace';
     console.error(
-      `[gemini] Alat ${sourceLabel} "${action}" gagal (${isTimeout ? `timeout ${safeTimeout}ms` : err?.message || 'ralat rangkaian'}).`
+      `[gemini-edge] Alat ${sourceLabel} "${action}" gagal (${isTimeout ? `timeout ${Math.round(timeoutMs / 1000)}s` : err?.message || 'ralat rangkaian'}).`
     );
     const errorObj = {
       ok: false,
       timedOut: isTimeout,
       source: isDriveAction ? 'google_drive' : 'google_workspace',
       error: isTimeout
-        ? `Panggilan ${sourceLabel} (${action}) melebihi had masa (${safeTimeout}ms).`
+        ? `Panggilan ${sourceLabel} (${action}) melebihi had masa keselamatan (${Math.round(timeoutMs / 1000)}s).`
         : `Gagal menghubungi ${sourceLabel} Bridge: ${err?.message || 'Ralat rangkaian.'}`,
     };
     return {
@@ -1043,6 +1038,8 @@ async function executeWorkspaceBridgeTool(
     };
     return {
       ok: false,
+      timedOut: false,
+      isDriveAction,
       responsePayload: errorObj,
       summary: summarizeActionExecution(action, cleanArgs, errorObj, false),
     };
@@ -1056,6 +1053,8 @@ async function executeWorkspaceBridgeTool(
     };
     return {
       ok: false,
+      timedOut: false,
+      isDriveAction,
       responsePayload: errorObj,
       summary: summarizeActionExecution(action, cleanArgs, errorObj, false),
     };
@@ -1084,47 +1083,6 @@ async function executeWorkspaceBridgeTool(
   };
 }
 
-function buildTimeoutErrorMessage({
-  activeModel,
-  attemptedModels,
-  bridgeTimeoutActions,
-  totalBridgeMs,
-}) {
-  const triedList =
-    Array.isArray(attemptedModels) && attemptedModels.length > 0
-      ? attemptedModels.map((item) => item.model).join(' → ')
-      : activeModel;
-  const triedSuffix = triedList ? ` (Model dicuba: ${triedList})` : '';
-
-  const hasDriveTimeout = bridgeTimeoutActions.some((item) => item.isDrive);
-  const hasWorkspaceTimeout = bridgeTimeoutActions.length > 0;
-
-  if (hasDriveTimeout) {
-    const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
-    const maxSec = (
-      Math.max(...bridgeTimeoutActions.map((item) => item.timeoutMs || BRIDGE_TOOL_TIMEOUT_MS)) /
-      1000
-    ).toFixed(1);
-    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Drive / Apps Script (${names} melebihi had ${maxSec} saat), bukannya model AI. Sila cuba nyatakan nama subfolder atau fail yang lebih spesifik dan cuba semula.`;
-  }
-
-  if (hasWorkspaceTimeout) {
-    const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
-    const maxSec = (
-      Math.max(...bridgeTimeoutActions.map((item) => item.timeoutMs || BRIDGE_TOOL_TIMEOUT_MS)) /
-      1000
-    ).toFixed(1);
-    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Workspace / Apps Script (${names} melebihi had ${maxSec} saat), bukannya model AI. Sila cuba semula sebentar lagi.`;
-  }
-
-  if (totalBridgeMs >= 3500) {
-    const bridgeSec = (totalBridgeMs / 1000).toFixed(1);
-    return `Permintaan melebihi had masa: kelewatan berpunca daripada capaian Google Drive/Workspace (${bridgeSec}s) yang menghabiskan baki masa sebelum model AI "${activeModel}" sempat selesai.${triedSuffix} Sila cuba arahan lebih spesifik atau tukar ke mod Pantas (Lite).`;
-  }
-
-  return `Permintaan melebihi had masa: kelewatan berpunca daripada model AI "${activeModel}" yang mengambil masa terlalu lama untuk membalas.${triedSuffix} Sila cuba semula atau tukar ke mod Seimbang (Flash) / Pantas (Lite).`;
-}
-
 function buildFallbackSummaryFromActions(actionsExecuted) {
   if (!Array.isArray(actionsExecuted) || actionsExecuted.length === 0) {
     return 'Permintaan telah diproses, namun tiada teks jawapan tambahan dipulangkan oleh AI.';
@@ -1136,56 +1094,14 @@ function buildFallbackSummaryFromActions(actionsExecuted) {
     const titlePart = act.title ? ` — ${act.title}` : '';
     const detailPart = act.detail ? ` (${act.detail})` : '';
     const urlPart = act.url ? ` — ${act.url}` : '';
-    lines.push(`- **${act.action}** [${statusText}]${titlePart}${detailPart}${urlPart}`);
+    lines.push(
+      `- **${act.action}** [${statusText}]${titlePart}${detailPart}${urlPart}`
+    );
   }
   return lines.join('\n');
 }
 
-async function callGeminiGenerateContent({
-  endpoint,
-  apiKey,
-  payload,
-  timeoutMs = PRO_TIMEOUT_MS,
-}) {
-  const controller = new AbortController();
-  const safeTimeout = Math.max(400, timeoutMs);
-  const timer = setTimeout(() => controller.abort(), safeTimeout);
-
-  let upstreamResponse;
-  try {
-    upstreamResponse = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    const timedOut = controller.signal.aborted || err?.name === 'AbortError';
-    return {
-      timedOut,
-      networkError: !timedOut,
-      errorMessage: timedOut
-        ? `Had masa ${safeTimeout}ms dicapai sebelum respons diterima.`
-        : err?.message || 'Ralat rangkaian semasa menghubungi Gemini API.',
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-
-  let data = null;
-  try {
-    data = await upstreamResponse.json();
-  } catch {
-    data = null;
-  }
-
-  return { upstreamResponse, data };
-}
-
-export default async function handler(request) {
+export default async (request, _context) => {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -1205,11 +1121,7 @@ export default async function handler(request) {
     );
   }
 
-  const apiKey =
-    typeof process.env.GEMINI_API_KEY === 'string'
-      ? process.env.GEMINI_API_KEY.trim()
-      : '';
-
+  const apiKey = getEnv('GEMINI_API_KEY');
   if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
     return jsonResponse(
       {
@@ -1256,15 +1168,15 @@ export default async function handler(request) {
       ? body.nowIso.trim()
       : getMalaysiaIsoNow();
 
-  const requestStartedAt = Date.now();
-  const getRemainingBudgetMs = () =>
-    Math.max(0, FUNCTION_TIME_BUDGET_MS - (Date.now() - requestStartedAt));
-
-  const { requestedTier, candidates } = resolveModelCandidates({
+  const { requestedTier, staffProfile, candidates } = resolveModelCandidates({
     requestedModel: body?.model,
     modelTier: body?.modelTier,
+    roomKey: cleanRoomKey,
   });
-  const safeTemperature = resolveTemperature(body?.temperature);
+  const safeTemperature = resolveTemperature(
+    body?.temperature,
+    staffProfile?.temperature ?? DEFAULT_TEMPERATURE
+  );
   const primaryCandidate = candidates[0];
   let activeCandidateIndex = 0;
   let activeCandidate = primaryCandidate;
@@ -1290,40 +1202,9 @@ export default async function handler(request) {
   ];
 
   const actionsExecuted = [];
-  const bridgeTimeoutActions = [];
-  let totalBridgeMs = 0;
 
   for (let turn = 0; turn <= MAX_TOOL_TURNS; turn += 1) {
-    if (turn > 0 && getRemainingBudgetMs() < MIN_ATTEMPT_TIMEOUT_MS) {
-      console.error(
-        `[gemini] Bajet masa fungsi hampir tamat pada pusingan ${turn} (baki ${getRemainingBudgetMs()}ms); menghentikan gelung bagi mengelakkan timeout 502.`
-      );
-      if (bridgeTimeoutActions.length > 0) {
-        return jsonResponse(
-          {
-            error: buildTimeoutErrorMessage({
-              activeModel: activeCandidate.model,
-              attemptedModels: [],
-              bridgeTimeoutActions,
-              totalBridgeMs,
-            }),
-            code: 'DRIVE_TIMEOUT',
-            model: activeCandidate.model,
-            modelUsed: activeCandidate.model,
-            modelTierUsed: activeCandidate.tier,
-            fallbackUsed: activeCandidate.model !== primaryCandidate.model,
-            actionsExecuted,
-          },
-          504
-        );
-      }
-      break;
-    }
-
-    const canOfferTools =
-      workspaceEnabled &&
-      turn < MAX_TOOL_TURNS &&
-      getRemainingBudgetMs() >= 2600;
+    const canOfferTools = workspaceEnabled && turn < MAX_TOOL_TURNS;
     const payload = {
       contents,
       generationConfig: {
@@ -1347,7 +1228,6 @@ export default async function handler(request) {
       startIndex: activeCandidateIndex,
       apiKey,
       payload,
-      getRemainingBudgetMs,
       thinkingConfigUnsupportedModels,
       lastSuccessfulModel,
     });
@@ -1360,14 +1240,7 @@ export default async function handler(request) {
     const fallbackUsed = activeCandidate.model !== primaryCandidate.model;
 
     if (!callResult || callResult.timedOut || callResult.networkError) {
-      const isTimeout = Boolean(callResult?.timedOut);
-      const hasSuccessfulActions = actionsExecuted.some((act) => act?.ok);
-
-      if (
-        !isTimeout &&
-        hasSuccessfulActions &&
-        bridgeTimeoutActions.length === 0
-      ) {
+      if (actionsExecuted.some((act) => act?.ok)) {
         return jsonResponse(
           {
             text: buildFallbackSummaryFromActions(actionsExecuted),
@@ -1383,51 +1256,32 @@ export default async function handler(request) {
         );
       }
 
-      if (isTimeout) {
-        const timeoutMsg = buildTimeoutErrorMessage({
-          activeModel: activeCandidate.model,
-          attemptedModels: callResult?.attemptedModels,
-          bridgeTimeoutActions,
-          totalBridgeMs,
-        });
-        return jsonResponse(
-          {
-            error: timeoutMsg,
-            code:
-              bridgeTimeoutActions.length > 0 ? 'DRIVE_TIMEOUT' : 'AI_TIMEOUT',
-            model: activeCandidate.model,
-            modelUsed: activeCandidate.model,
-            modelTierUsed: activeCandidate.tier,
-            fallbackUsed,
-            actionsExecuted,
-          },
-          504
-        );
-      }
-
       const triedSummary =
         Array.isArray(callResult?.attemptedModels) &&
         callResult.attemptedModels.length > 1
           ? ` (Model dicuba: ${callResult.attemptedModels.map((item) => item.model).join(' → ')})`
           : '';
+      const isTimeout = Boolean(callResult?.timedOut);
       return jsonResponse(
         {
-          error: `Pelayan gagal menghubungi Gemini AI buat sementara waktu.${triedSummary} Sila cuba lagi.`,
-          code: 'NETWORK_ERROR',
+          error: isTimeout
+            ? `Model AI "${activeCandidate.model}" mengambil masa terlalu lama untuk membalas.${triedSummary} Sila cuba semula atau pilih mod Seimbang (Flash) / Pantas (Lite).`
+            : `Pelayan gagal menghubungi Gemini AI buat sementara waktu.${triedSummary} Sila cuba lagi.`,
+          code: isTimeout ? 'AI_TIMEOUT' : 'NETWORK_ERROR',
           model: activeCandidate.model,
           modelUsed: activeCandidate.model,
           modelTierUsed: activeCandidate.tier,
           fallbackUsed,
           actionsExecuted,
         },
-        502
+        isTimeout ? 504 : 502
       );
     }
 
     const { upstreamResponse, data, attemptedModels } = callResult;
 
     if (!upstreamResponse.ok) {
-      if (actionsExecuted.length > 0) {
+      if (actionsExecuted.some((act) => act?.ok)) {
         return jsonResponse(
           {
             text: buildFallbackSummaryFromActions(actionsExecuted),
@@ -1515,12 +1369,6 @@ export default async function handler(request) {
         });
       }
 
-      const bridgeTimeoutMs = Math.max(
-        1000,
-        Math.min(BRIDGE_TOOL_TIMEOUT_MS, getRemainingBudgetMs() - 800)
-      );
-      const bridgeBatchStart = Date.now();
-
       // Jalankan semua panggilan alat Workspace secara serentak menggunakan Promise.all
       const toolResults = await Promise.all(
         extracted.functionCalls.map((fnCall) =>
@@ -1528,21 +1376,13 @@ export default async function handler(request) {
             action: fnCall.name,
             roomKey: cleanRoomKey,
             args: fnCall.args,
-            timeoutMs: bridgeTimeoutMs,
+            timeoutMs: BRIDGE_SAFETY_TIMEOUT_MS,
           })
         )
       );
-      totalBridgeMs += Date.now() - bridgeBatchStart;
 
       const functionResponseParts = toolResults.map((result, idx) => {
         const fnCall = extracted.functionCalls[idx];
-        if (result.timedOut) {
-          bridgeTimeoutActions.push({
-            action: fnCall.name,
-            isDrive: Boolean(result.isDriveAction),
-            timeoutMs: bridgeTimeoutMs,
-          });
-        }
         actionsExecuted.push(result.summary);
         const fnResponse = {
           name: fnCall.name,
@@ -1553,30 +1393,6 @@ export default async function handler(request) {
         }
         return { functionResponse: fnResponse };
       });
-
-      // Jika panggilan Google Drive / Apps Script timeout & baki masa fungsi tinggal < 3000ms, pulangkan mesej ralat Drive yang jelas
-      if (
-        bridgeTimeoutActions.length > 0 &&
-        getRemainingBudgetMs() < MIN_FALLBACK_REMAINING_MS
-      ) {
-        return jsonResponse(
-          {
-            error: buildTimeoutErrorMessage({
-              activeModel: activeCandidate.model,
-              attemptedModels: [],
-              bridgeTimeoutActions,
-              totalBridgeMs,
-            }),
-            code: 'DRIVE_TIMEOUT',
-            model: activeCandidate.model,
-            modelUsed: activeCandidate.model,
-            modelTierUsed: activeCandidate.tier,
-            fallbackUsed,
-            actionsExecuted,
-          },
-          504
-        );
-      }
 
       contents.push({
         role: 'user',
@@ -1618,4 +1434,8 @@ export default async function handler(request) {
     },
     200
   );
-}
+};
+
+export const config = {
+  path: '/api/gemini',
+};
