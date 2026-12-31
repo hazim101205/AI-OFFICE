@@ -16,6 +16,11 @@ const WORKSPACE_ACTION_LABELS = {
     fail: 'Gagal Semak Fail Drive',
     linkText: 'Buka Drive',
   },
+  search_drive_files: {
+    ok: 'Carian Drive Selesai',
+    fail: 'Gagal Cari Fail Drive',
+    linkText: 'Buka Drive',
+  },
   read_drive_file: {
     ok: 'Fail Drive Dibaca',
     fail: 'Gagal Baca Fail Drive',
@@ -128,6 +133,18 @@ async function copyTextToClipboard(text) {
   }
 }
 
+const MODEL_TIER_SHORT_LABELS = {
+  pro: 'Pro',
+  flash: 'Flash',
+  lite: 'Lite',
+};
+
+const MODEL_TIER_FULL_LABELS = {
+  pro: 'Bijak (Pro)',
+  flash: 'Seimbang (Flash)',
+  lite: 'Pantas (Lite)',
+};
+
 export class StaffSidebar {
   constructor({ onSubmitTask, onClose }) {
     this.onSubmitTask = onSubmitTask;
@@ -167,8 +184,115 @@ export class StaffSidebar {
     this.draftById = new Map();
     this.historyById = new Map();
     this.taskStateById = new Map();
+    this.modelOverrideById = new Map();
+    this.modelSelectEl = null;
+    this.autoOptionEl = null;
 
+    this._initModelTierSelector();
     this._bindEvents();
+  }
+
+  _initModelTierSelector() {
+    if (!this.formEl) return;
+
+    const existingLabel = this.formEl.querySelector(
+      'label[for="sidebar-task-input"]'
+    );
+    const headerRow = document.createElement('div');
+    headerRow.className = 'task-form-header';
+
+    if (existingLabel) {
+      this.formEl.insertBefore(headerRow, existingLabel);
+      headerRow.appendChild(existingLabel);
+    } else {
+      this.formEl.prepend(headerRow);
+    }
+
+    const selectWrap = document.createElement('div');
+    selectWrap.className = 'model-tier-select-wrap';
+
+    const select = document.createElement('select');
+    select.id = 'sidebar-model-tier-select';
+    select.className = 'model-tier-select';
+    select.setAttribute('aria-label', 'Pilih tahap model Gemini AI');
+    select.title =
+      'Pilih tahap model AI (lalai mengikut peranan staf, atau override sementara)';
+
+    const options = [
+      { value: 'auto', text: 'Auto (Ikut Staf)' },
+      { value: 'pro', text: 'Bijak (Pro)' },
+      { value: 'flash', text: 'Seimbang (Flash)' },
+      { value: 'lite', text: 'Pantas (Lite)' },
+    ];
+
+    options.forEach((opt) => {
+      const optionEl = document.createElement('option');
+      optionEl.value = opt.value;
+      optionEl.textContent = opt.text;
+      select.appendChild(optionEl);
+      if (opt.value === 'auto') {
+        this.autoOptionEl = optionEl;
+      }
+    });
+
+    select.addEventListener('change', () => {
+      if (!this.currentCharacter) return;
+      const val = select.value;
+      if (val === 'pro' || val === 'flash' || val === 'lite') {
+        this.modelOverrideById.set(this.currentCharacter.id, val);
+      } else {
+        this.modelOverrideById.set(this.currentCharacter.id, 'auto');
+      }
+      this._syncModelTierUI(this.currentCharacter);
+    });
+
+    selectWrap.appendChild(select);
+    headerRow.appendChild(selectWrap);
+    this.modelSelectEl = select;
+  }
+
+  _getEffectiveTierForCharacter(character) {
+    const defaultTier = character?.config?.defaultModelTier || 'flash';
+    const override = character
+      ? this.modelOverrideById.get(character.id) || 'auto'
+      : 'auto';
+    if (override === 'pro' || override === 'flash' || override === 'lite') {
+      return {
+        selection: override,
+        effectiveTier: override,
+        defaultTier,
+      };
+    }
+    return {
+      selection: 'auto',
+      effectiveTier: defaultTier,
+      defaultTier,
+    };
+  }
+
+  _syncModelTierUI(character) {
+    if (!this.modelSelectEl) return;
+    const { selection, effectiveTier, defaultTier } =
+      this._getEffectiveTierForCharacter(character);
+
+    if (this.autoOptionEl) {
+      const defaultShort = MODEL_TIER_SHORT_LABELS[defaultTier] || 'Flash';
+      this.autoOptionEl.textContent = `Auto (Ikut Staf · ${defaultShort})`;
+    }
+
+    this.modelSelectEl.value = selection;
+    this.modelSelectEl.dataset.tier = effectiveTier;
+    this.modelSelectEl.dataset.isOverride = String(selection !== 'auto');
+
+    const tempVal =
+      typeof character?.config?.temperature === 'number'
+        ? character.config.temperature
+        : 0.5;
+    const effectiveFull = MODEL_TIER_FULL_LABELS[effectiveTier] || effectiveTier;
+    this.modelSelectEl.title =
+      selection === 'auto'
+        ? `Auto mengikut profil staf: ${effectiveFull} · Temp ${tempVal}`
+        : `Override manual aktif: ${effectiveFull} · Temp ${tempVal}`;
   }
 
   _bindEvents() {
@@ -212,7 +336,13 @@ export class StaffSidebar {
       this.inputEl.value = '';
 
       if (this.onSubmitTask) {
-        this.onSubmitTask(this.currentCharacter, prompt);
+        const { effectiveTier } = this._getEffectiveTierForCharacter(
+          this.currentCharacter
+        );
+        this.onSubmitTask(this.currentCharacter, prompt, {
+          modelTier: effectiveTier,
+          temperature: this.currentCharacter.config.temperature,
+        });
       }
     });
   }
@@ -265,6 +395,7 @@ export class StaffSidebar {
       this.clearFormError();
     }
 
+    this._syncModelTierUI(character);
     this.syncCharacter(character);
     this._renderHistory(character.id);
   }
@@ -461,6 +592,9 @@ export class StaffSidebar {
       const meta = document.createElement('div');
       meta.className = 'reply-meta';
 
+      const metaLeft = document.createElement('div');
+      metaLeft.className = 'reply-meta-left';
+
       const badge = document.createElement('span');
       badge.className = 'reply-badge';
       if (item.isError) {
@@ -470,21 +604,60 @@ export class StaffSidebar {
         badge.classList.add('is-cancelled');
         badge.textContent = 'Dibatalkan';
       } else {
-        badge.textContent = item.model
-          ? `Selesai · ${item.model}`
-          : 'Selesai · Gemini AI';
+        badge.textContent = 'Selesai';
+      }
+      metaLeft.appendChild(badge);
+
+      if (!item.isError && !item.cancelled) {
+        const actualModel =
+          (typeof item.modelUsed === 'string' && item.modelUsed.trim()) ||
+          (typeof item.model === 'string' && item.model.trim()) ||
+          'Gemini AI';
+        const usedTier =
+          item.modelTierUsed === 'pro' ||
+          item.modelTierUsed === 'flash' ||
+          item.modelTierUsed === 'lite'
+            ? item.modelTierUsed
+            : '';
+        const modelBadge = document.createElement('span');
+        modelBadge.className = 'reply-model-badge';
+        if (usedTier) {
+          modelBadge.dataset.tier = usedTier;
+        }
+        modelBadge.textContent = actualModel;
+        if (item.fallbackUsed) {
+          modelBadge.classList.add('is-fallback');
+          modelBadge.title = `Mod sandaran automatik aktif — model digunakan: ${actualModel}`;
+        } else {
+          modelBadge.title = `Model sebenar yang digunakan: ${actualModel}`;
+        }
+        metaLeft.appendChild(modelBadge);
       }
 
       const time = document.createElement('span');
       time.className = 'reply-time';
       time.textContent = item.time;
-      meta.append(badge, time);
+      meta.append(metaLeft, time);
 
       const promptBox = document.createElement('div');
       promptBox.className = 'reply-prompt';
       promptBox.textContent = `Arahan: "${item.prompt}"`;
 
       card.append(meta, promptBox);
+
+      // Paparkan nota kecil yang jelas jika mod sandaran (fallback) automatik diaktifkan
+      if (!item.isError && !item.cancelled && item.fallbackUsed) {
+        const actualModel =
+          (typeof item.modelUsed === 'string' && item.modelUsed.trim()) ||
+          (typeof item.model === 'string' && item.model.trim()) ||
+          'model sandaran';
+        const tierLabel = MODEL_TIER_SHORT_LABELS[item.modelTierUsed] || '';
+        const tierSuffix = tierLabel ? ` (${tierLabel})` : '';
+        const fallbackNote = document.createElement('div');
+        fallbackNote.className = 'reply-fallback-notice';
+        fallbackNote.textContent = `↻ Mod sandaran automatik diaktifkan — beralih ke ${actualModel}${tierSuffix} kerana model utama sibuk/terhad.`;
+        card.appendChild(fallbackNote);
+      }
 
       // Paparkan lencana tindakan Google Workspace di atas teks jawapan jika wujud
       if (Array.isArray(item.actionsExecuted) && item.actionsExecuted.length > 0) {

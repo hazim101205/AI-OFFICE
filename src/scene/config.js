@@ -92,6 +92,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://drive.google.com/drive/folders/1YpEaqpUzENERUoTBhqEJkb1nh5Y5c1aw',
     deskStyle: 'srm',
+    defaultModelTier: 'flash',
+    temperature: 0.35,
     accentColor: '#2563eb',
     shirtColor: 0x2563eb,
     pantsColor: 0x1e293b,
@@ -135,6 +137,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://docs.google.com/document/d/1J9VVxIxwfMbadyxmJsOxXjuzY5WiL7PX/edit?usp=drivesdk&ouid=113341103924005059597&rtpof=true&sd=true',
     deskStyle: 'sjk',
+    defaultModelTier: 'pro',
+    temperature: 0.35,
     accentColor: '#f59e0b',
     shirtColor: 0xf59e0b,
     pantsColor: 0x334155,
@@ -179,6 +183,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://drive.google.com/drive/folders/1yMMPIs3UWDzHYlqQSW06lxiggr80ORIZ',
     deskStyle: 'personal',
+    defaultModelTier: 'pro',
+    temperature: 0.4,
     accentColor: '#6E9C82',
     shirtColor: 0x6e9c82,
     pantsColor: 0x475569,
@@ -222,6 +228,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://drive.google.com/drive/folders/1mdBftnRtqSq0dLnugsXCs5gZ2LBLyouR',
     deskStyle: 'studio',
+    defaultModelTier: 'flash',
+    temperature: 0.8,
     accentColor: '#10b981',
     shirtColor: 0x10b981,
     pantsColor: 0x1e293b,
@@ -266,6 +274,8 @@ export const CHARACTER_CONFIGS = [
     driveUrl:
       'https://drive.google.com/drive/folders/117n4uvxZMmSeGLIVOitQHunwIIAOiCVq',
     deskStyle: 'archive',
+    defaultModelTier: 'flash',
+    temperature: 0.6,
     accentColor: '#8b5cf6',
     shirtColor: 0x8b5cf6,
     pantsColor: 0x334155,

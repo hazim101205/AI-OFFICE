@@ -1,6 +1,23 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const MAX_TOOL_TURNS = 4;
+const MAX_TOOL_TURNS = 6;
+const FALLBACK_HTTP_STATUSES = new Set([404, 429, 503]);
+
+const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_TEMPERATURE = 0.5;
+const MIN_TEMPERATURE = 0.1;
+const MAX_TEMPERATURE = 1.0;
+
+const TIER_DEFAULT_MODELS = {
+  pro: 'gemini-2.5-pro',
+  flash: 'gemini-2.5-flash',
+  lite: DEFAULT_SAFE_MODEL,
+};
+
+const TIER_FALLBACK_ORDER = {
+  pro: ['pro', 'flash', 'lite'],
+  flash: ['flash', 'lite'],
+  lite: ['lite'],
+};
 
 const PLACEHOLDER_KEYS = new Set([
   'masukkan_kunci_api_gemini_anda',
@@ -24,10 +41,20 @@ const WORKSPACE_TOOL_DECLARATIONS = [
   {
     name: 'list_drive_files',
     description:
-      'Senaraikan fail dan subfolder yang berada dalam folder Google Drive bilik staf ini.',
+      'Senaraikan fail dan subfolder yang berada dalam folder Google Drive bilik staf ini. Boleh isi folderId atau subfolderName untuk membuka subfolder tertentu (contohnya subfolder EXCO atau Rakan Mahir). Jika kedua-duanya dibiarkan kosong, senaraikan isi folder utama bilik staf ini.',
     parameters: {
       type: 'OBJECT',
       properties: {
+        folderId: {
+          type: 'STRING',
+          description:
+            'ID folder atau subfolder Google Drive yang hendak dibuka (pilihan; gunakan ID daripada hasil list_drive_files atau search_drive_files).',
+        },
+        subfolderName: {
+          type: 'STRING',
+          description:
+            'Nama subfolder tertentu dalam folder bilik staf untuk dibuka (pilihan, contoh: "EXCO" atau "Rakan Mahir").',
+        },
         limit: {
           type: 'INTEGER',
           description:
@@ -37,25 +64,50 @@ const WORKSPACE_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'search_drive_files',
+    description:
+      'Cari fail atau subfolder secara mendalam (sehingga 4 lapisan subfolder ke dalam) di dalam folder Google Drive bilik staf ini berdasarkan kata kunci.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description:
+            'Kata kunci nama fail atau subfolder yang hendak dicari secara mendalam dalam folder bilik ini.',
+        },
+        limit: {
+          type: 'INTEGER',
+          description:
+            'Bilangan maksimum hasil carian untuk dipulangkan (pilihan, contoh: 20).',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'read_drive_file',
     description:
-      'Baca kandungan teks Google Docs atau Google Sheets yang berada dalam folder Google Drive bilik staf ini.',
+      'Baca kandungan Google Docs, Google Sheets, atau fail teks (gunakan fileId daripada hasil list_drive_files/search_drive_files, atau fileName). PENTING: JANGAN panggil read_drive_file pada item berjenis Folder — sebaliknya panggil list_drive_files dengan folderId atau subfolderName folder tersebut dahulu untuk melihat isi dalamnya.',
     parameters: {
       type: 'OBJECT',
       properties: {
         fileName: {
           type: 'STRING',
           description:
-            'Nama tepat atau sebahagian nama fail Google Docs atau Google Sheets dalam folder bilik ini.',
+            'Nama tepat atau sebahagian nama fail Google Docs, Google Sheets, atau fail teks (pilihan jika fileId diberikan).',
+        },
+        fileId: {
+          type: 'STRING',
+          description:
+            'ID fail Google Docs, Google Sheets, atau fail teks daripada hasil list_drive_files atau search_drive_files (pilihan, sangat digalakkan untuk ketepatan).',
         },
       },
-      required: ['fileName'],
     },
   },
   {
     name: 'create_drive_doc',
     description:
-      'Cipta fail Google Docs baharu dalam folder Google Drive bilik staf ini dan pulangkan pautan URL dokumen tersebut.',
+      'Cipta fail Google Docs baharu dalam folder utama bilik staf atau subfolder pilihan (melalui folderId atau subfolderName) dan pulangkan pautan URL dokumen tersebut.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -67,6 +119,16 @@ const WORKSPACE_TOOL_DECLARATIONS = [
           type: 'STRING',
           description:
             'Kandungan penuh dokumen yang kemas dan terstruktur untuk ditulis ke dalam Google Docs.',
+        },
+        folderId: {
+          type: 'STRING',
+          description:
+            'ID subfolder sasaran dalam Google Drive untuk menyimpan dokumen baharu (pilihan).',
+        },
+        subfolderName: {
+          type: 'STRING',
+          description:
+            'Nama subfolder sasaran dalam folder bilik staf untuk menyimpan dokumen baharu (pilihan, contoh: "EXCO" atau "Rakan Mahir"). Jika tiada, dokumen disimpan dalam folder utama bilik.',
         },
       },
       required: ['title', 'content'],
@@ -280,18 +342,152 @@ function extractPartsInfo(data) {
   };
 }
 
-function resolveModel(requestedModel) {
-  if (
-    typeof requestedModel === 'string' &&
-    /^[a-zA-Z0-9._-]+$/.test(requestedModel.trim())
-  ) {
-    return requestedModel.trim();
+function sanitizeModelName(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^[a-zA-Z0-9._-]+$/.test(trimmed) ? trimmed : '';
+}
+
+function normalizeModelTier(rawTier) {
+  if (typeof rawTier === 'string') {
+    const clean = rawTier.trim().toLowerCase();
+    if (clean === 'pro' || clean === 'smart') return 'pro';
+    if (clean === 'flash' || clean === 'fast') return 'flash';
+    if (clean === 'lite') return 'lite';
   }
-  const envModel = process.env.GEMINI_MODEL;
-  if (typeof envModel === 'string' && envModel.trim()) {
-    return envModel.trim();
+  return 'flash';
+}
+
+function resolveTemperature(rawValue) {
+  const num =
+    typeof rawValue === 'number'
+      ? rawValue
+      : typeof rawValue === 'string' && rawValue.trim() !== ''
+        ? Number(rawValue)
+        : NaN;
+  if (!Number.isFinite(num)) {
+    return DEFAULT_TEMPERATURE;
   }
-  return DEFAULT_GEMINI_MODEL;
+  const clamped = Math.min(MAX_TEMPERATURE, Math.max(MIN_TEMPERATURE, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+function resolveModelForTier(tier) {
+  const envGeneric = sanitizeModelName(process.env.GEMINI_MODEL);
+  if (tier === 'pro') {
+    return (
+      sanitizeModelName(process.env.GEMINI_MODEL_PRO) ||
+      envGeneric ||
+      TIER_DEFAULT_MODELS.pro
+    );
+  }
+  if (tier === 'flash') {
+    return (
+      sanitizeModelName(process.env.GEMINI_MODEL_FLASH) ||
+      envGeneric ||
+      TIER_DEFAULT_MODELS.flash
+    );
+  }
+  return (
+    sanitizeModelName(process.env.GEMINI_MODEL_LITE) ||
+    envGeneric ||
+    TIER_DEFAULT_MODELS.lite
+  );
+}
+
+function resolveModelCandidates({ requestedModel, modelTier }) {
+  const requestedTier = normalizeModelTier(modelTier);
+  const explicitModel = sanitizeModelName(requestedModel);
+  const tierChain = TIER_FALLBACK_ORDER[requestedTier] || ['flash', 'lite'];
+
+  const rawEntries = [];
+  if (explicitModel) {
+    rawEntries.push({ tier: requestedTier, model: explicitModel });
+  }
+
+  for (const tier of tierChain) {
+    rawEntries.push({ tier, model: resolveModelForTier(tier) });
+  }
+
+  // Pastikan sentiasa ada model sandaran selamat terakhir
+  rawEntries.push({ tier: 'lite', model: DEFAULT_SAFE_MODEL });
+
+  const candidates = [];
+  const seenModels = new Set();
+  for (const entry of rawEntries) {
+    if (entry.model && !seenModels.has(entry.model)) {
+      seenModels.add(entry.model);
+      candidates.push(entry);
+    }
+  }
+
+  return {
+    requestedTier,
+    candidates,
+  };
+}
+
+async function callGeminiWithFallback({
+  candidates,
+  startIndex = 0,
+  apiKey,
+  payload,
+}) {
+  const attemptedModels = [];
+  let lastResult = null;
+
+  for (let idx = startIndex; idx < candidates.length; idx += 1) {
+    const candidate = candidates[idx];
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(candidate.model)}:generateContent`;
+
+    const result = await callGeminiGenerateContent({
+      endpoint,
+      apiKey,
+      payload,
+    });
+
+    if (result.errorResponse) {
+      return {
+        errorResponse: result.errorResponse,
+        candidate,
+        candidateIndex: idx,
+        attemptedModels,
+      };
+    }
+
+    if (result.upstreamResponse.ok) {
+      return {
+        upstreamResponse: result.upstreamResponse,
+        data: result.data,
+        candidate,
+        candidateIndex: idx,
+        attemptedModels,
+      };
+    }
+
+    const status = result.upstreamResponse.status;
+    attemptedModels.push({
+      model: candidate.model,
+      tier: candidate.tier,
+      status,
+    });
+
+    lastResult = {
+      upstreamResponse: result.upstreamResponse,
+      data: result.data,
+      candidate,
+      candidateIndex: idx,
+      attemptedModels,
+    };
+
+    if (FALLBACK_HTTP_STATUSES.has(status) && idx < candidates.length - 1) {
+      continue;
+    }
+
+    return lastResult;
+  }
+
+  return lastResult;
 }
 
 function getWorkspaceBridgeConfig() {
@@ -343,6 +539,12 @@ function buildEffectiveSystemPrompt({
       `- Status alat Google Workspace: AKTIF. Anda boleh memanggil alat Drive, Calendar, dan Tasks secara terus apabila diminta pengguna.`
     );
     contextLines.push(
+      `- Navigasi & carian Google Drive: Gunakan list_drive_files(folderId/subfolderName) untuk membuka subfolder tertentu, atau search_drive_files(query) untuk mencari fail/subfolder secara mendalam (sehingga 4 lapisan ke dalam).`
+    );
+    contextLines.push(
+      `- PENTING (Peraturan Folder Drive): JANGAN sesekali memanggil read_drive_file pada item berjenis Folder (mimeType folder). Sebaliknya, panggil list_drive_files dengan folderId atau subfolderName folder tersebut dahulu untuk melihat isi dalamnya, kemudian baru panggil read_drive_file menggunakan fileId atau fileName pada fail sebenar.`
+    );
+    contextLines.push(
       `- Jika mencipta dokumen Google Docs baharu (create_drive_doc), wajib sertakan pautan URL penuh dokumen tersebut dalam jawapan akhir anda (contoh: [Tajuk Dokumen](https://...)).`
     );
   } else {
@@ -380,11 +582,13 @@ function summarizeActionExecution(action, args, bridgeResult, ok) {
     sanitizeHttpUrl(data.docUrl) ||
     sanitizeHttpUrl(data.documentUrl) ||
     sanitizeHttpUrl(data.fileUrl) ||
+    sanitizeHttpUrl(data.folderUrl) ||
     sanitizeHttpUrl(data.htmlLink) ||
     sanitizeHttpUrl(data.eventUrl) ||
     sanitizeHttpUrl(data.link) ||
     sanitizeHttpUrl(nested.url) ||
     sanitizeHttpUrl(nested.docUrl) ||
+    sanitizeHttpUrl(nested.folderUrl) ||
     sanitizeHttpUrl(nested.htmlLink) ||
     sanitizeHttpUrl(nested.link);
 
@@ -418,8 +622,44 @@ function summarizeActionExecution(action, args, bridgeResult, ok) {
         : Array.isArray(nested.files)
           ? nested.files
           : null;
-    if (items) {
+    const folderLabel =
+      (typeof data.folderName === 'string' && data.folderName.trim()) ||
+      (typeof nested.folderName === 'string' && nested.folderName.trim()) ||
+      (typeof safeArgs.subfolderName === 'string' &&
+        safeArgs.subfolderName.trim()) ||
+      '';
+    if (items && folderLabel) {
+      detail = `${folderLabel} · ${items.length} item ditemui`;
+    } else if (items) {
       detail = `${items.length} item ditemui`;
+    } else if (folderLabel) {
+      detail = folderLabel;
+    }
+  } else if (action === 'search_drive_files') {
+    const items = Array.isArray(data.results)
+      ? data.results
+      : Array.isArray(data.files)
+        ? data.files
+        : Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(nested.results)
+            ? nested.results
+            : Array.isArray(nested.files)
+              ? nested.files
+              : Array.isArray(nested.items)
+                ? nested.items
+                : null;
+    const queryLabel =
+      (typeof safeArgs.query === 'string' && safeArgs.query.trim()) ||
+      (typeof data.query === 'string' && data.query.trim()) ||
+      (typeof nested.query === 'string' && nested.query.trim()) ||
+      '';
+    if (items && queryLabel) {
+      detail = `"${queryLabel}" · ${items.length} item ditemui`;
+    } else if (items) {
+      detail = `${items.length} item ditemui`;
+    } else if (queryLabel) {
+      detail = `"${queryLabel}"`;
     }
   } else if (action === 'list_calendar_events') {
     const events = Array.isArray(data.events)
@@ -680,8 +920,14 @@ export default async function handler(request) {
       ? body.nowIso.trim()
       : getMalaysiaIsoNow();
 
-  const targetModel = resolveModel(body?.model);
-  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
+  const { requestedTier, candidates } = resolveModelCandidates({
+    requestedModel: body?.model,
+    modelTier: body?.modelTier,
+  });
+  const safeTemperature = resolveTemperature(body?.temperature);
+  const primaryCandidate = candidates[0];
+  let activeCandidateIndex = 0;
+  let activeCandidate = primaryCandidate;
 
   const bridgeConfig = getWorkspaceBridgeConfig();
   const workspaceEnabled = Boolean(bridgeConfig);
@@ -708,7 +954,7 @@ export default async function handler(request) {
     const payload = {
       contents,
       generationConfig: {
-        temperature: 0.7,
+        temperature: safeTemperature,
       },
       systemInstruction: {
         parts: [{ text: effectiveSystemPrompt }],
@@ -723,28 +969,51 @@ export default async function handler(request) {
       ];
     }
 
-    const { errorResponse, upstreamResponse, data } =
-      await callGeminiGenerateContent({
-        endpoint,
-        apiKey,
-        payload,
-      });
+    const {
+      errorResponse,
+      upstreamResponse,
+      data,
+      candidate: usedCandidate,
+      candidateIndex: usedCandidateIndex,
+      attemptedModels,
+    } = await callGeminiWithFallback({
+      candidates,
+      startIndex: activeCandidateIndex,
+      apiKey,
+      payload,
+    });
+
+    if (usedCandidate) {
+      activeCandidate = usedCandidate;
+      activeCandidateIndex = usedCandidateIndex;
+    }
 
     if (errorResponse) {
       return errorResponse;
     }
 
+    const fallbackUsed = activeCandidate.model !== primaryCandidate.model;
+
     if (!upstreamResponse.ok) {
       const apiMessage = data?.error?.message || '';
+      const baseError = buildHttpErrorMessage(
+        upstreamResponse.status,
+        apiMessage,
+        activeCandidate.model
+      );
+      const triedSummary =
+        Array.isArray(attemptedModels) && attemptedModels.length > 1
+          ? ` (Model dicuba: ${attemptedModels.map((item) => item.model).join(' → ')})`
+          : '';
       return jsonResponse(
         {
-          error: buildHttpErrorMessage(
-            upstreamResponse.status,
-            apiMessage,
-            targetModel
-          ),
+          error: `${baseError}${triedSummary}`,
           code: 'HTTP_ERROR',
           status: upstreamResponse.status,
+          model: activeCandidate.model,
+          modelUsed: activeCandidate.model,
+          modelTierUsed: activeCandidate.tier,
+          fallbackUsed,
           actionsExecuted,
         },
         upstreamResponse.status
@@ -757,7 +1026,10 @@ export default async function handler(request) {
         return jsonResponse(
           {
             text: buildFallbackSummaryFromActions(actionsExecuted),
-            model: targetModel,
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            fallbackUsed,
             actionsExecuted,
             workspaceEnabled,
           },
@@ -768,6 +1040,10 @@ export default async function handler(request) {
         {
           error: extracted.error,
           code: extracted.code,
+          model: activeCandidate.model,
+          modelUsed: activeCandidate.model,
+          modelTierUsed: activeCandidate.tier,
+          fallbackUsed,
         },
         extracted.status
       );
@@ -816,7 +1092,11 @@ export default async function handler(request) {
     return jsonResponse(
       {
         text: finalText,
-        model: targetModel,
+        model: activeCandidate.model,
+        modelUsed: activeCandidate.model,
+        modelTierUsed: activeCandidate.tier,
+        modelTierRequested: requestedTier,
+        fallbackUsed,
         actionsExecuted,
         workspaceEnabled,
       },
@@ -827,7 +1107,11 @@ export default async function handler(request) {
   return jsonResponse(
     {
       text: buildFallbackSummaryFromActions(actionsExecuted),
-      model: targetModel,
+      model: activeCandidate.model,
+      modelUsed: activeCandidate.model,
+      modelTierUsed: activeCandidate.tier,
+      modelTierRequested: requestedTier,
+      fallbackUsed: activeCandidate.model !== primaryCandidate.model,
       actionsExecuted,
       workspaceEnabled,
     },
