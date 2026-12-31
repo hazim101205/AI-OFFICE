@@ -9,7 +9,7 @@ const LITE_TIMEOUT_MS = 4500;
 const MIN_FALLBACK_REMAINING_MS = 3000;
 const MIN_ATTEMPT_TIMEOUT_MS = 1200;
 const SAFETY_BUFFER_MS = 350;
-const BRIDGE_TOOL_TIMEOUT_MS = 4500;
+const BRIDGE_TOOL_TIMEOUT_MS = 7000;
 
 const DRIVE_TOOL_NAMES = new Set([
   'list_drive_files',
@@ -798,6 +798,9 @@ function buildEffectiveSystemPrompt({
       `- Navigasi & carian Google Drive: Gunakan list_drive_files(folderId/subfolderName) untuk membuka subfolder tertentu, atau search_drive_files(query) untuk mencari fail/subfolder secara mendalam (sehingga 4 lapisan ke dalam).`
     );
     contextLines.push(
+      `- Jimat pusingan alat (Akses Pantas Fail): Apabila pengguna sudah menyebut nama fail secara khusus (contohnya "kertas kerja"), cuba panggil read_drive_file terus menggunakan fileName terlebih dahulu (atau search_drive_files) sebelum memanggil list_drive_files, supaya menjimatkan pusingan alat dan jawapan lebih cepat.`
+    );
+    contextLines.push(
       `- PENTING (Peraturan Folder Drive): JANGAN sesekali memanggil read_drive_file pada item berjenis Folder (mimeType folder). Sebaliknya, panggil list_drive_files dengan folderId atau subfolderName folder tersebut dahulu untuk melihat isi dalamnya, kemudian baru panggil read_drive_file menggunakan fileId atau fileName pada fail sebenar.`
     );
     contextLines.push(
@@ -1098,12 +1101,20 @@ function buildTimeoutErrorMessage({
 
   if (hasDriveTimeout) {
     const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
-    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Drive / Apps Script (${names} melebihi had 4.5 saat), bukannya model AI. Sila cuba nyatakan nama subfolder atau fail yang lebih spesifik dan cuba semula.`;
+    const maxSec = (
+      Math.max(...bridgeTimeoutActions.map((item) => item.timeoutMs || BRIDGE_TOOL_TIMEOUT_MS)) /
+      1000
+    ).toFixed(1);
+    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Drive / Apps Script (${names} melebihi had ${maxSec} saat), bukannya model AI. Sila cuba nyatakan nama subfolder atau fail yang lebih spesifik dan cuba semula.`;
   }
 
   if (hasWorkspaceTimeout) {
     const names = bridgeTimeoutActions.map((item) => item.action).join(', ');
-    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Workspace / Apps Script (${names} melebihi had 4.5 saat), bukannya model AI. Sila cuba semula sebentar lagi.`;
+    const maxSec = (
+      Math.max(...bridgeTimeoutActions.map((item) => item.timeoutMs || BRIDGE_TOOL_TIMEOUT_MS)) /
+      1000
+    ).toFixed(1);
+    return `Permintaan melebihi had masa: kelewatan berpunca daripada Google Workspace / Apps Script (${names} melebihi had ${maxSec} saat), bukannya model AI. Sila cuba semula sebentar lagi.`;
   }
 
   if (totalBridgeMs >= 3500) {
@@ -1529,6 +1540,7 @@ export default async function handler(request) {
           bridgeTimeoutActions.push({
             action: fnCall.name,
             isDrive: Boolean(result.isDriveAction),
+            timeoutMs: bridgeTimeoutMs,
           });
         }
         actionsExecuted.push(result.summary);
