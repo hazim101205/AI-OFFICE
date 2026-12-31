@@ -6,15 +6,14 @@ function localEdgeGeminiPlugin(mode) {
   return {
     name: 'local-netlify-edge-gemini',
     configureServer(server) {
-      const env = loadEnv(mode, process.cwd(), '');
-
       server.middlewares.use('/api/gemini', async (req, res, next) => {
         if (req.url && req.url !== '/' && !req.url.startsWith('/?')) {
           next();
           return;
         }
 
-        // Segerakkan pemboleh ubah .env ke process.env untuk Edge Function lokal
+        // Baca .env terkini pada setiap permintaan supaya perubahan .env terus berkuat kuasa
+        const env = loadEnv(mode, process.cwd(), '');
         for (const [key, value] of Object.entries(env)) {
           if (typeof value === 'string' && value.trim()) {
             process.env[key] = value;

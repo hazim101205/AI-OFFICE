@@ -12,8 +12,8 @@ const MIN_TEMPERATURE = 0.1;
 const MAX_TEMPERATURE = 1.0;
 
 const TIER_DEFAULT_MODELS = {
-  pro: 'gemini-2.5-pro',
-  flash: 'gemini-2.5-flash',
+  pro: 'gemini-helium',
+  flash: 'gemini-3.8-flash',
   lite: DEFAULT_SAFE_MODEL,
 };
 
@@ -1101,7 +1101,7 @@ function buildFallbackSummaryFromActions(actionsExecuted) {
   return lines.join('\n');
 }
 
-export default async (request, _context) => {
+async function handleGeminiRequest(request) {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -1434,6 +1434,21 @@ export default async (request, _context) => {
     },
     200
   );
+}
+
+export default async (request, _context) => {
+  try {
+    return await handleGeminiRequest(request);
+  } catch (err) {
+    console.error('[gemini-edge] Ralat dalaman tidak dijangka:', err);
+    return jsonResponse(
+      {
+        error: `Ralat dalaman pelayan AI: ${err?.message || 'Tidak diketahui.'}`,
+        code: 'EDGE_INTERNAL_ERROR',
+      },
+      500
+    );
+  }
 };
 
 export const config = {

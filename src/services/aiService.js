@@ -9,8 +9,8 @@ const MIN_TEMPERATURE = 0.1;
 const MAX_TEMPERATURE = 1.0;
 
 const TIER_DEFAULT_MODELS = {
-  pro: 'gemini-2.5-pro',
-  flash: 'gemini-2.5-flash',
+  pro: 'gemini-helium',
+  flash: 'gemini-3.8-flash',
   lite: DEFAULT_SAFE_MODEL,
 };
 

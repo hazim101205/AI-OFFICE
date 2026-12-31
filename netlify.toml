@@ -3,10 +3,6 @@
   publish = "dist"
   edge_functions = "netlify/edge-functions"
 
-[[edge_functions]]
-  path = "/api/gemini"
-  function = "gemini"
-
 [[headers]]
   for = "/"
   [headers.values]
