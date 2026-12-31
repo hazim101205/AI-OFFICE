@@ -1,6 +1,13 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_TOOL_TURNS = 6;
-const FALLBACK_HTTP_STATUSES = new Set([404, 429, 503]);
+const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503]);
+
+const FUNCTION_TIME_BUDGET_MS = 9000;
+const HIGH_TIER_TIMEOUT_MS = 6500;
+const LITE_TIER_TIMEOUT_MS = 4500;
+const MIN_ATTEMPT_TIMEOUT_MS = 1200;
+const SAFETY_BUFFER_MS = 350;
+const BRIDGE_TOOL_TIMEOUT_MS = 4500;
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_TEMPERATURE = 0.5;
@@ -427,32 +434,236 @@ function resolveModelCandidates({ requestedModel, modelTier }) {
   };
 }
 
+function buildThinkingConfigForCandidate(candidate) {
+  if (!candidate || candidate.tier === 'lite') return null;
+  if (/lite/i.test(candidate.model)) return null;
+
+  // Siri Gemini 2.5 menggunakan thinkingBudget; siri Gemini 3+ / helium menggunakan thinkingLevel
+  if (/^gemini-2\.5-/i.test(candidate.model)) {
+    return { thinkingBudget: 512 };
+  }
+  return { thinkingLevel: 'LOW' };
+}
+
+function attachThinkingConfig(payload, thinkingConfig) {
+  if (!thinkingConfig) return payload;
+  return {
+    ...payload,
+    generationConfig: {
+      ...(payload.generationConfig || {}),
+      thinkingConfig,
+    },
+  };
+}
+
+function hasThoughtMetadataInContents(contents) {
+  if (!Array.isArray(contents)) return false;
+  for (const item of contents) {
+    if (!Array.isArray(item?.parts)) continue;
+    for (const part of item.parts) {
+      if (part?.thought || part?.thoughtSignature) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function stripCrossModelThoughtMetadata(payload) {
+  if (!Array.isArray(payload?.contents)) return payload;
+  const sanitizedContents = payload.contents.map((item) => {
+    if (item?.role !== 'model' || !Array.isArray(item.parts)) {
+      return item;
+    }
+    const cleanedParts = item.parts
+      .filter((part) => !part?.thought)
+      .map((part) => {
+        if (!part || typeof part !== 'object' || !('thoughtSignature' in part)) {
+          return part;
+        }
+        const clone = { ...part };
+        delete clone.thoughtSignature;
+        return clone;
+      });
+    return {
+      ...item,
+      parts: cleanedParts.length > 0 ? cleanedParts : item.parts,
+    };
+  });
+  return {
+    ...payload,
+    contents: sanitizedContents,
+  };
+}
+
+function computeAttemptTimeoutMs({
+  candidate,
+  idx,
+  totalCandidates,
+  remainingBudgetMs,
+}) {
+  const usableMs = Math.max(0, remainingBudgetMs - SAFETY_BUFFER_MS);
+  if (usableMs <= 0) return 0;
+
+  const isLastCandidate = idx >= totalCandidates - 1;
+  if (isLastCandidate) {
+    return usableMs;
+  }
+
+  const tierCap =
+    candidate.tier === 'lite' ? LITE_TIER_TIMEOUT_MS : HIGH_TIER_TIMEOUT_MS;
+
+  const reserveForFallback =
+    usableMs >= 3500
+      ? Math.min(2000, Math.floor(usableMs * 0.25))
+      : Math.floor(usableMs * 0.45);
+  const maxWithReserve = usableMs - reserveForFallback;
+
+  if (maxWithReserve >= MIN_ATTEMPT_TIMEOUT_MS) {
+    return Math.min(tierCap, maxWithReserve);
+  }
+
+  return Math.min(tierCap, usableMs);
+}
+
 async function callGeminiWithFallback({
   candidates,
   startIndex = 0,
   apiKey,
   payload,
+  getRemainingBudgetMs,
+  thinkingConfigUnsupportedModels,
+  lastSuccessfulModel = '',
 }) {
   const attemptedModels = [];
   let lastResult = null;
 
   for (let idx = startIndex; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx];
-    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(candidate.model)}:generateContent`;
-
-    const result = await callGeminiGenerateContent({
-      endpoint,
-      apiKey,
-      payload,
+    const remainingMs = getRemainingBudgetMs();
+    const attemptTimeoutMs = computeAttemptTimeoutMs({
+      candidate,
+      idx,
+      totalCandidates: candidates.length,
+      remainingBudgetMs: remainingMs,
     });
 
-    if (result.errorResponse) {
-      return {
-        errorResponse: result.errorResponse,
+    if (attemptTimeoutMs <= 0) {
+      console.error(
+        `[gemini] Bajet masa keseluruhan hampir tamat (baki ${remainingMs}ms) sebelum mencuba model "${candidate.model}".`
+      );
+      break;
+    }
+
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(candidate.model)}:generateContent`;
+    const thinkingConfig = thinkingConfigUnsupportedModels.has(candidate.model)
+      ? null
+      : buildThinkingConfigForCandidate(candidate);
+
+    let usedThinkingConfig = Boolean(thinkingConfig);
+    let activePayload = attachThinkingConfig(payload, thinkingConfig);
+
+    let result = await callGeminiGenerateContent({
+      endpoint,
+      apiKey,
+      payload: activePayload,
+      timeoutMs: attemptTimeoutMs,
+    });
+
+    // Jika Gemini API menolak parameter thinkingConfig dengan status 400, ulang model sama tanpa thinkingConfig
+    if (
+      !result.timedOut &&
+      !result.networkError &&
+      result.upstreamResponse &&
+      result.upstreamResponse.status === 400 &&
+      usedThinkingConfig
+    ) {
+      const apiMsg = result.data?.error?.message || '';
+      const isApiKeyErr = /api key/i.test(apiMsg);
+      if (!isApiKeyErr) {
+        thinkingConfigUnsupportedModels.add(candidate.model);
+        console.error(
+          `[gemini] Model "${candidate.model}" menolak thinkingConfig (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang panggilan yang sama tanpa thinkingConfig.`
+        );
+        usedThinkingConfig = false;
+        activePayload = payload;
+
+        const retryTimeoutMs = computeAttemptTimeoutMs({
+          candidate,
+          idx,
+          totalCandidates: candidates.length,
+          remainingBudgetMs: getRemainingBudgetMs(),
+        });
+
+        if (retryTimeoutMs > 250) {
+          result = await callGeminiGenerateContent({
+            endpoint,
+            apiKey,
+            payload: activePayload,
+            timeoutMs: retryTimeoutMs,
+          });
+        }
+      }
+    }
+
+    // Jika beralih ke model sandaran yang berbeza di tengah gelung alat & model baharu tolak thoughtSignature (400), cuba sekali tanpa thoughtSignature silang model
+    if (
+      !result.timedOut &&
+      !result.networkError &&
+      result.upstreamResponse &&
+      result.upstreamResponse.status === 400 &&
+      lastSuccessfulModel &&
+      candidate.model !== lastSuccessfulModel &&
+      hasThoughtMetadataInContents(activePayload.contents)
+    ) {
+      const apiMsg = result.data?.error?.message || '';
+      if (!/api key/i.test(apiMsg)) {
+        console.error(
+          `[gemini] Model sandaran "${candidate.model}" memulangkan HTTP 400 pada sejarah silang-model (${apiMsg || 'tiada mesej'}). Mengulang tanpa metadata thought silang-model.`
+        );
+        const retryTimeoutMs = computeAttemptTimeoutMs({
+          candidate,
+          idx,
+          totalCandidates: candidates.length,
+          remainingBudgetMs: getRemainingBudgetMs(),
+        });
+        if (retryTimeoutMs > 250) {
+          result = await callGeminiGenerateContent({
+            endpoint,
+            apiKey,
+            payload: stripCrossModelThoughtMetadata(activePayload),
+            timeoutMs: retryTimeoutMs,
+          });
+        }
+      }
+    }
+
+    if (result.timedOut || result.networkError) {
+      const reason = result.timedOut ? 'TIMEOUT' : 'NETWORK_ERROR';
+      console.error(
+        `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage} (baki bajet: ${getRemainingBudgetMs()}ms)`
+      );
+      attemptedModels.push({
+        model: candidate.model,
+        tier: candidate.tier,
+        status: result.timedOut ? 504 : 502,
+        reason,
+      });
+      lastResult = {
+        timedOut: Boolean(result.timedOut),
+        networkError: Boolean(result.networkError),
+        errorMessage: result.errorMessage,
         candidate,
         candidateIndex: idx,
         attemptedModels,
       };
+      if (idx < candidates.length - 1) {
+        console.error(
+          `[gemini] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
+        );
+        continue;
+      }
+      return lastResult;
     }
 
     if (result.upstreamResponse.ok) {
@@ -466,6 +677,13 @@ async function callGeminiWithFallback({
     }
 
     const status = result.upstreamResponse.status;
+    const apiMessage = result.data?.error?.message || '';
+    const isInvalidApiKey = status === 400 && /api key/i.test(apiMessage);
+
+    console.error(
+      `[gemini] Model "${candidate.model}" (tier=${candidate.tier}) gagal [HTTP ${status}]: ${apiMessage || 'tiada mesej API'} (baki bajet: ${getRemainingBudgetMs()}ms)`
+    );
+
     attemptedModels.push({
       model: candidate.model,
       tier: candidate.tier,
@@ -480,7 +698,14 @@ async function callGeminiWithFallback({
       attemptedModels,
     };
 
-    if (FALLBACK_HTTP_STATUSES.has(status) && idx < candidates.length - 1) {
+    if (
+      !isInvalidApiKey &&
+      FALLBACK_HTTP_STATUSES.has(status) &&
+      idx < candidates.length - 1
+    ) {
+      console.error(
+        `[gemini] Fallback automatik daripada "${candidate.model}" ke "${candidates[idx + 1].model}" (tier=${candidates[idx + 1].tier}).`
+      );
       continue;
     }
 
@@ -694,7 +919,10 @@ function summarizeActionExecution(action, args, bridgeResult, ok) {
   };
 }
 
-async function executeWorkspaceBridgeTool(bridgeConfig, { action, roomKey, args }) {
+async function executeWorkspaceBridgeTool(
+  bridgeConfig,
+  { action, roomKey, args, timeoutMs = BRIDGE_TOOL_TIMEOUT_MS }
+) {
   if (!ALLOWED_TOOL_NAMES.has(action)) {
     const errorObj = {
       ok: false,
@@ -708,6 +936,9 @@ async function executeWorkspaceBridgeTool(bridgeConfig, { action, roomKey, args 
   }
 
   const cleanArgs = args && typeof args === 'object' ? args : {};
+  const controller = new AbortController();
+  const safeTimeout = Math.max(800, timeoutMs);
+  const timer = setTimeout(() => controller.abort(), safeTimeout);
 
   let bridgeResponse;
   try {
@@ -723,17 +954,26 @@ async function executeWorkspaceBridgeTool(bridgeConfig, { action, roomKey, args 
         args: cleanArgs,
       }),
       redirect: 'follow',
+      signal: controller.signal,
     });
   } catch (err) {
+    const isTimeout = controller.signal.aborted || err?.name === 'AbortError';
+    console.error(
+      `[gemini] Alat Workspace "${action}" gagal (${isTimeout ? `timeout ${safeTimeout}ms` : err?.message || 'ralat rangkaian'}).`
+    );
     const errorObj = {
       ok: false,
-      error: `Gagal menghubungi Google Workspace Bridge: ${err?.message || 'Ralat rangkaian.'}`,
+      error: isTimeout
+        ? `Panggilan Google Workspace Bridge (${action}) melebihi had masa (${safeTimeout}ms).`
+        : `Gagal menghubungi Google Workspace Bridge: ${err?.message || 'Ralat rangkaian.'}`,
     };
     return {
       ok: false,
       responsePayload: errorObj,
       summary: summarizeActionExecution(action, cleanArgs, errorObj, false),
     };
+  } finally {
+    clearTimeout(timer);
   }
 
   let rawText = '';
@@ -815,7 +1055,16 @@ function buildFallbackSummaryFromActions(actionsExecuted) {
   return lines.join('\n');
 }
 
-async function callGeminiGenerateContent({ endpoint, apiKey, payload }) {
+async function callGeminiGenerateContent({
+  endpoint,
+  apiKey,
+  payload,
+  timeoutMs = HIGH_TIER_TIMEOUT_MS,
+}) {
+  const controller = new AbortController();
+  const safeTimeout = Math.max(400, timeoutMs);
+  const timer = setTimeout(() => controller.abort(), safeTimeout);
+
   let upstreamResponse;
   try {
     upstreamResponse = await fetch(endpoint, {
@@ -825,18 +1074,19 @@ async function callGeminiGenerateContent({ endpoint, apiKey, payload }) {
         'x-goog-api-key': apiKey,
       },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
-  } catch {
+  } catch (err) {
+    const timedOut = controller.signal.aborted || err?.name === 'AbortError';
     return {
-      errorResponse: jsonResponse(
-        {
-          error:
-            'Pelayan gagal menghubungi Gemini AI buat sementara waktu. Sila cuba lagi.',
-          code: 'NETWORK_ERROR',
-        },
-        502
-      ),
+      timedOut,
+      networkError: !timedOut,
+      errorMessage: timedOut
+        ? `Had masa ${safeTimeout}ms dicapai sebelum respons diterima.`
+        : err?.message || 'Ralat rangkaian semasa menghubungi Gemini API.',
     };
+  } finally {
+    clearTimeout(timer);
   }
 
   let data = null;
@@ -920,6 +1170,10 @@ export default async function handler(request) {
       ? body.nowIso.trim()
       : getMalaysiaIsoNow();
 
+  const requestStartedAt = Date.now();
+  const getRemainingBudgetMs = () =>
+    Math.max(0, FUNCTION_TIME_BUDGET_MS - (Date.now() - requestStartedAt));
+
   const { requestedTier, candidates } = resolveModelCandidates({
     requestedModel: body?.model,
     modelTier: body?.modelTier,
@@ -928,6 +1182,8 @@ export default async function handler(request) {
   const primaryCandidate = candidates[0];
   let activeCandidateIndex = 0;
   let activeCandidate = primaryCandidate;
+  let lastSuccessfulModel = '';
+  const thinkingConfigUnsupportedModels = new Set();
 
   const bridgeConfig = getWorkspaceBridgeConfig();
   const workspaceEnabled = Boolean(bridgeConfig);
@@ -950,7 +1206,17 @@ export default async function handler(request) {
   const actionsExecuted = [];
 
   for (let turn = 0; turn <= MAX_TOOL_TURNS; turn += 1) {
-    const canOfferTools = workspaceEnabled && turn < MAX_TOOL_TURNS;
+    if (turn > 0 && getRemainingBudgetMs() < MIN_ATTEMPT_TIMEOUT_MS) {
+      console.error(
+        `[gemini] Bajet masa fungsi hampir tamat pada pusingan ${turn} (baki ${getRemainingBudgetMs()}ms); memulangkan ringkasan tindakan bagi mengelakkan timeout 502.`
+      );
+      break;
+    }
+
+    const canOfferTools =
+      workspaceEnabled &&
+      turn < MAX_TOOL_TURNS &&
+      getRemainingBudgetMs() >= 2600;
     const payload = {
       contents,
       generationConfig: {
@@ -969,32 +1235,81 @@ export default async function handler(request) {
       ];
     }
 
-    const {
-      errorResponse,
-      upstreamResponse,
-      data,
-      candidate: usedCandidate,
-      candidateIndex: usedCandidateIndex,
-      attemptedModels,
-    } = await callGeminiWithFallback({
+    const callResult = await callGeminiWithFallback({
       candidates,
       startIndex: activeCandidateIndex,
       apiKey,
       payload,
+      getRemainingBudgetMs,
+      thinkingConfigUnsupportedModels,
+      lastSuccessfulModel,
     });
 
-    if (usedCandidate) {
-      activeCandidate = usedCandidate;
-      activeCandidateIndex = usedCandidateIndex;
-    }
-
-    if (errorResponse) {
-      return errorResponse;
+    if (callResult?.candidate) {
+      activeCandidate = callResult.candidate;
+      activeCandidateIndex = callResult.candidateIndex;
     }
 
     const fallbackUsed = activeCandidate.model !== primaryCandidate.model;
 
+    if (!callResult || callResult.timedOut || callResult.networkError) {
+      if (actionsExecuted.length > 0) {
+        return jsonResponse(
+          {
+            text: buildFallbackSummaryFromActions(actionsExecuted),
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            modelTierRequested: requestedTier,
+            fallbackUsed,
+            actionsExecuted,
+            workspaceEnabled,
+          },
+          200
+        );
+      }
+
+      const triedSummary =
+        Array.isArray(callResult?.attemptedModels) &&
+        callResult.attemptedModels.length > 1
+          ? ` (Model dicuba: ${callResult.attemptedModels.map((item) => item.model).join(' → ')})`
+          : '';
+      const isTimeout = Boolean(callResult?.timedOut);
+      return jsonResponse(
+        {
+          error: isTimeout
+            ? `Model AI mengambil masa terlalu lama untuk membalas.${triedSummary} Sila cuba semula atau pilih mod Seimbang (Flash) / Pantas (Lite).`
+            : `Pelayan gagal menghubungi Gemini AI buat sementara waktu.${triedSummary} Sila cuba lagi.`,
+          code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+          model: activeCandidate.model,
+          modelUsed: activeCandidate.model,
+          modelTierUsed: activeCandidate.tier,
+          fallbackUsed,
+          actionsExecuted,
+        },
+        isTimeout ? 504 : 502
+      );
+    }
+
+    const { upstreamResponse, data, attemptedModels } = callResult;
+
     if (!upstreamResponse.ok) {
+      if (actionsExecuted.length > 0) {
+        return jsonResponse(
+          {
+            text: buildFallbackSummaryFromActions(actionsExecuted),
+            model: activeCandidate.model,
+            modelUsed: activeCandidate.model,
+            modelTierUsed: activeCandidate.tier,
+            modelTierRequested: requestedTier,
+            fallbackUsed,
+            actionsExecuted,
+            workspaceEnabled,
+          },
+          200
+        );
+      }
+
       const apiMessage = data?.error?.message || '';
       const baseError = buildHttpErrorMessage(
         upstreamResponse.status,
@@ -1020,6 +1335,8 @@ export default async function handler(request) {
       );
     }
 
+    lastSuccessfulModel = activeCandidate.model;
+
     const extracted = extractPartsInfo(data);
     if (extracted.error) {
       if (actionsExecuted.length > 0) {
@@ -1029,6 +1346,7 @@ export default async function handler(request) {
             model: activeCandidate.model,
             modelUsed: activeCandidate.model,
             modelTierUsed: activeCandidate.tier,
+            modelTierRequested: requestedTier,
             fallbackUsed,
             actionsExecuted,
             workspaceEnabled,
@@ -1051,31 +1369,48 @@ export default async function handler(request) {
 
     // Jika Gemini memulangkan functionCall dan masih dalam had pusingan alat
     if (extracted.functionCalls.length > 0 && canOfferTools) {
-      // Kekalkan content asal model (termasuk sebarang thoughtSignature jika ada)
-      contents.push(
-        extracted.content || {
+      // Kekalkan objek candidate.content asal sepenuhnya (termasuk semua parts, thought, dan thoughtSignature)
+      if (extracted.content && typeof extracted.content === 'object') {
+        const preservedContent = extracted.content.role
+          ? extracted.content
+          : { ...extracted.content, role: 'model' };
+        contents.push(preservedContent);
+      } else {
+        contents.push({
           role: 'model',
           parts: extracted.functionCalls.map((fc) => ({ functionCall: fc })),
-        }
-      );
-
-      const functionResponseParts = [];
-
-      for (const fnCall of extracted.functionCalls) {
-        const result = await executeWorkspaceBridgeTool(bridgeConfig, {
-          action: fnCall.name,
-          roomKey: cleanRoomKey,
-          args: fnCall.args,
-        });
-
-        actionsExecuted.push(result.summary);
-        functionResponseParts.push({
-          functionResponse: {
-            name: fnCall.name,
-            response: result.responsePayload,
-          },
         });
       }
+
+      const bridgeTimeoutMs = Math.max(
+        1000,
+        Math.min(BRIDGE_TOOL_TIMEOUT_MS, getRemainingBudgetMs() - 1200)
+      );
+
+      // Jalankan semua panggilan alat Workspace secara serentak menggunakan Promise.all
+      const toolResults = await Promise.all(
+        extracted.functionCalls.map((fnCall) =>
+          executeWorkspaceBridgeTool(bridgeConfig, {
+            action: fnCall.name,
+            roomKey: cleanRoomKey,
+            args: fnCall.args,
+            timeoutMs: bridgeTimeoutMs,
+          })
+        )
+      );
+
+      const functionResponseParts = toolResults.map((result, idx) => {
+        const fnCall = extracted.functionCalls[idx];
+        actionsExecuted.push(result.summary);
+        const fnResponse = {
+          name: fnCall.name,
+          response: result.responsePayload,
+        };
+        if (fnCall.id) {
+          fnResponse.id = fnCall.id;
+        }
+        return { functionResponse: fnResponse };
+      });
 
       contents.push({
         role: 'user',
