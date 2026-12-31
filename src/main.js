@@ -84,7 +84,10 @@ function getViewportSize() {
 }
 
 function getFrustumSize(currentAspect) {
-  return currentAspect < 1.25 ? 16.4 : 14.2;
+  // Pastikan lebar bilik pejabat isometrik muat kemas pada skrin telefon potret
+  const minHorizontalSpan = currentAspect < 0.85 ? 16.2 : 14.2;
+  const baseFrustum = currentAspect < 1.25 ? 16.4 : 14.2;
+  return Math.max(baseFrustum, minHorizontalSpan / Math.max(currentAspect, 0.38));
 }
 
 const { w: initW, h: initH } = getViewportSize();
@@ -155,8 +158,8 @@ controls.target.copy(DEFAULT_TARGET);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enablePan = false;
-controls.minZoom = 0.72;
-controls.maxZoom = 1.85;
+controls.minZoom = 0.6;
+controls.maxZoom = 2.0;
 controls.minPolarAngle = Math.PI / 5.5;
 controls.maxPolarAngle = Math.PI / 2.35;
 controls.minAzimuthAngle = 0.15;
@@ -350,8 +353,8 @@ function beginDeskWorkPhase(character, task) {
 function startAiTask(character, prompt) {
   if (activeTasks.has(character.id)) return;
 
-  // Semak kunci API terlebih dahulu supaya ralat dipaparkan terus dengan kemas
-  if (!isApiKeyConfigured()) {
+  // Dalam mod pembangunan lokal, semak kunci API terlebih dahulu supaya ralat dipaparkan terus dengan kemas
+  if (import.meta.env.DEV && !isApiKeyConfigured()) {
     const missingKeyMsg =
       'Kunci API Gemini (VITE_GEMINI_API_KEY) belum ditetapkan. Sila tambah kunci API dalam fail .env dan mulakan semula pelayan Vite.';
     staffSidebar.restoreDraftIfEmpty(character.id, prompt);
@@ -534,6 +537,20 @@ document.getElementById('btn-reset-camera').addEventListener('click', () => {
   controls.update();
 });
 
+// Butang minimumkan / kembangkan panel status pada skrin telefon
+const controlPanelEl = document.getElementById('control-panel');
+const togglePanelBtn = document.getElementById('btn-toggle-panel');
+if (controlPanelEl && togglePanelBtn) {
+  togglePanelBtn.addEventListener('click', () => {
+    const collapsed = controlPanelEl.classList.toggle('is-collapsed');
+    togglePanelBtn.setAttribute('aria-expanded', String(!collapsed));
+    togglePanelBtn.textContent = collapsed ? '▴' : '▾';
+    togglePanelBtn.title = collapsed
+      ? 'Kembangkan panel status'
+      : 'Minimumkan panel status';
+  });
+}
+
 // 8b. Raycaster untuk klik & hover karakter 3D
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -563,11 +580,17 @@ function pickCharacterAtClientPoint(clientX, clientY) {
 }
 
 function handlePointerDown(event) {
-  if (event.button !== 0) return;
-  pointerDownPos = { x: event.clientX, y: event.clientY };
+  if (!event.isPrimary) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  pointerDownPos = {
+    x: event.clientX,
+    y: event.clientY,
+    pointerType: event.pointerType,
+  };
 }
 
 function handlePointerMove(event) {
+  if (event.pointerType === 'touch') return;
   const hitChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
   if (hoveredCharacter !== hitChar) {
     if (hoveredCharacter) hoveredCharacter.setHovered(false);
@@ -586,15 +609,20 @@ function handlePointerLeave() {
 }
 
 function handlePointerUp(event) {
-  if (event.button !== 0 || !pointerDownPos) return;
+  if (!event.isPrimary || !pointerDownPos) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
   const dist = Math.hypot(
     event.clientX - pointerDownPos.x,
     event.clientY - pointerDownPos.y
   );
+  const maxTapDist =
+    pointerDownPos.pointerType === 'touch' || event.pointerType === 'touch'
+      ? 14
+      : 6;
   pointerDownPos = null;
 
-  // Bezakan klik sebenar daripada seretan OrbitControls
-  if (dist > 6) return;
+  // Bezakan klik/sentuhan sebenar daripada seretan OrbitControls
+  if (dist > maxTapDist) return;
 
   const hitChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
   if (hitChar) {

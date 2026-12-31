@@ -23,10 +23,21 @@ body,
 #app {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background: radial-gradient(circle at 30% 20%, #eef6ff 0%, #dbe7f4 55%, #cbd5e1 100%);
   user-select: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  touch-action: manipulation;
 }
 
 #canvas-container {
@@ -37,6 +48,7 @@ body,
 
 #canvas-container canvas {
   display: block;
+  touch-action: none;
 }
 
 /* Lencana Tajuk di Penjuru Kiri Atas */
@@ -105,9 +117,31 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.panel-toggle-btn {
+  display: none;
+}
+
+.control-panel.is-collapsed .panel-header {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.control-panel.is-collapsed .panel-body {
+  display: none;
 }
 
 .panel-header h2 {
@@ -1049,7 +1083,7 @@ body,
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 40;
-  max-width: 440px;
+  width: min(440px, calc(100vw - 28px));
   padding: 16px 20px;
   border-radius: 14px;
   background: rgba(15, 23, 42, 0.92);
@@ -1067,6 +1101,19 @@ body,
   font-size: 0.92rem;
 }
 
+@media (pointer: coarse) {
+  .character-label {
+    padding: 6px 12px;
+    font-size: 0.76rem;
+    gap: 7px;
+  }
+
+  .character-label .label-status {
+    font-size: 0.66rem;
+    padding: 2px 7px;
+  }
+}
+
 @media (max-width: 920px) {
   #app.sidebar-open .control-panel {
     right: 18px;
@@ -1076,21 +1123,221 @@ body,
 }
 
 @media (max-width: 640px) {
+  .brand-badge {
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    padding: 8px 12px;
+    gap: 8px;
+    border-radius: 12px;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .brand-badge h1 {
+    font-size: 0.82rem;
+  }
+
+  .brand-badge p {
+    font-size: 0.68rem;
+  }
+
+  #app.sidebar-open .brand-badge {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px);
+  }
+
   .control-panel {
     top: auto;
-    bottom: 14px;
-    right: 14px;
-    left: 14px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
+    left: max(12px, env(safe-area-inset-left));
     width: auto;
+    padding: 12px 14px;
+    border-radius: 18px;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  }
+
+  #app.sidebar-open .control-panel {
+    right: max(12px, env(safe-area-inset-right));
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(16px);
+  }
+
+  .panel-header {
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
+
+  .panel-toggle-btn {
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    font-size: 1.05rem;
+  }
+
+  .icon-btn:hover {
+    transform: none;
+  }
+
+  .character-list {
+    gap: 7px;
+  }
+
+  .character-row {
+    min-height: 50px;
+    padding: 8px 10px;
+    border-radius: 13px;
+  }
+
+  .char-meta {
+    min-height: 36px;
+    padding: 2px 0;
+  }
+
+  .char-name {
+    font-size: 0.88rem;
+  }
+
+  .char-role {
+    font-size: 0.72rem;
+  }
+
+  .toggle-btn {
+    min-width: 92px;
+    min-height: 40px;
+    padding: 8px 13px;
+    font-size: 0.8rem;
+  }
+
+  .panel-footer {
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  .bulk-btn {
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 0.82rem;
   }
 
   .staff-sidebar {
-    top: 10px;
-    right: 10px;
-    bottom: 10px;
-    left: 10px;
-    width: auto;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
     max-width: none;
+    border-radius: 0;
+    border: none;
+    padding: max(14px, env(safe-area-inset-top))
+      max(14px, env(safe-area-inset-right))
+      max(18px, env(safe-area-inset-bottom))
+      max(14px, env(safe-area-inset-left));
+    gap: 12px;
+    background: rgba(15, 23, 42, 0.96);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    transform: translateY(100%);
+  }
+
+  .staff-sidebar.is-open {
+    transform: translateY(0);
+  }
+
+  .sidebar-header {
+    position: sticky;
+    top: calc(-1 * max(14px, env(safe-area-inset-top)));
+    z-index: 5;
+    margin: calc(-1 * max(14px, env(safe-area-inset-top)))
+      calc(-1 * max(14px, env(safe-area-inset-right)))
+      0
+      calc(-1 * max(14px, env(safe-area-inset-left)));
+    padding: max(14px, env(safe-area-inset-top))
+      max(14px, env(safe-area-inset-right))
+      12px
+      max(14px, env(safe-area-inset-left));
+    background: rgba(15, 23, 42, 0.95);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .sidebar-close-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    font-size: 1.05rem;
+  }
+
+  .sidebar-section {
+    padding: 13px 14px;
+  }
+
+  .quick-prompts {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    gap: 8px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .quick-prompts::-webkit-scrollbar {
+    display: none;
+  }
+
+  .quick-prompt-chip {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 7px 12px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .task-textarea {
+    min-height: 88px;
+    max-height: 180px;
+    padding: 12px;
+    /* 16px mengelakkan pelayar iOS Safari melakukan auto-zoom bila kotak teks ditekan */
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
+  .send-task-btn {
+    min-height: 48px;
+    padding: 12px 16px;
+    font-size: 0.92rem;
+    border-radius: 13px;
+  }
+
+  .reply-section {
+    flex: 0 0 auto;
+    overflow: visible;
+    min-height: auto;
+  }
+
+  .reply-list {
+    overflow-y: visible;
+    padding-right: 0;
+  }
+
+  .reply-message {
+    font-size: 0.88rem;
+  }
+
+  .copy-reply-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 0.78rem;
+    border-radius: 10px;
   }
 
   .camera-hint {
