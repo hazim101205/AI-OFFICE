@@ -185,8 +185,12 @@ export class StaffSidebar {
     this.historyById = new Map();
     this.taskStateById = new Map();
     this.modelOverrideById = new Map();
-    this.modelSelectEl = null;
-    this.autoOptionEl = null;
+    this.modelDropdownEl = null;
+    this.modelTriggerEl = null;
+    this.modelTriggerTextEl = null;
+    this.modelMenuEl = null;
+    this.modelOptionButtons = new Map();
+    this.autoOptionTextEl = null;
 
     this._initModelTierSelector();
     this._bindEvents();
@@ -208,47 +212,112 @@ export class StaffSidebar {
       this.formEl.prepend(headerRow);
     }
 
-    const selectWrap = document.createElement('div');
-    selectWrap.className = 'model-tier-select-wrap';
+    const dropdown = document.createElement('div');
+    dropdown.className = 'model-tier-dropdown';
 
-    const select = document.createElement('select');
-    select.id = 'sidebar-model-tier-select';
-    select.className = 'model-tier-select';
-    select.setAttribute('aria-label', 'Pilih tahap model Gemini AI');
-    select.title =
-      'Pilih tahap model AI (lalai mengikut peranan staf, atau override sementara)';
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.id = 'sidebar-model-tier-trigger';
+    trigger.className = 'model-tier-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-label', 'Pilih tahap model Gemini AI');
+
+    const triggerDot = document.createElement('span');
+    triggerDot.className = 'model-tier-dot';
+    triggerDot.setAttribute('aria-hidden', 'true');
+
+    const triggerText = document.createElement('span');
+    triggerText.className = 'model-tier-trigger-text';
+    triggerText.textContent = 'Auto (Ikut Staf)';
+
+    const triggerChevron = document.createElement('span');
+    triggerChevron.className = 'model-tier-chevron';
+    triggerChevron.setAttribute('aria-hidden', 'true');
+    triggerChevron.textContent = '▾';
+
+    trigger.append(triggerDot, triggerText, triggerChevron);
+
+    const menu = document.createElement('div');
+    menu.className = 'model-tier-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
 
     const options = [
-      { value: 'auto', text: 'Auto (Ikut Staf)' },
-      { value: 'pro', text: 'Bijak (Pro)' },
-      { value: 'flash', text: 'Seimbang (Flash)' },
-      { value: 'lite', text: 'Pantas (Lite)' },
+      { value: 'auto', text: 'Auto (Ikut Staf)', dotTier: 'auto' },
+      { value: 'pro', text: 'Bijak (Pro)', dotTier: 'pro' },
+      { value: 'flash', text: 'Seimbang (Flash)', dotTier: 'flash' },
+      { value: 'lite', text: 'Pantas (Lite)', dotTier: 'lite' },
     ];
 
     options.forEach((opt) => {
-      const optionEl = document.createElement('option');
-      optionEl.value = opt.value;
-      optionEl.textContent = opt.text;
-      select.appendChild(optionEl);
+      const optBtn = document.createElement('button');
+      optBtn.type = 'button';
+      optBtn.className = 'model-tier-option';
+      optBtn.setAttribute('role', 'option');
+      optBtn.dataset.value = opt.value;
+      optBtn.dataset.tier = opt.dotTier;
+
+      const dot = document.createElement('span');
+      dot.className = 'model-tier-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'model-tier-option-text';
+      labelSpan.textContent = opt.text;
+
+      const checkSpan = document.createElement('span');
+      checkSpan.className = 'model-tier-option-check';
+      checkSpan.setAttribute('aria-hidden', 'true');
+      checkSpan.textContent = '✓';
+
+      optBtn.append(dot, labelSpan, checkSpan);
+      optBtn.addEventListener('click', () => {
+        if (this.currentCharacter) {
+          this.modelOverrideById.set(this.currentCharacter.id, opt.value);
+          this._syncModelTierUI(this.currentCharacter);
+        }
+        this._setModelMenuOpen(false);
+      });
+
+      menu.appendChild(optBtn);
+      this.modelOptionButtons.set(opt.value, optBtn);
       if (opt.value === 'auto') {
-        this.autoOptionEl = optionEl;
+        this.autoOptionTextEl = labelSpan;
       }
     });
 
-    select.addEventListener('change', () => {
-      if (!this.currentCharacter) return;
-      const val = select.value;
-      if (val === 'pro' || val === 'flash' || val === 'lite') {
-        this.modelOverrideById.set(this.currentCharacter.id, val);
-      } else {
-        this.modelOverrideById.set(this.currentCharacter.id, 'auto');
-      }
-      this._syncModelTierUI(this.currentCharacter);
+    trigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this._setModelMenuOpen(menu.hidden);
     });
 
-    selectWrap.appendChild(select);
-    headerRow.appendChild(selectWrap);
-    this.modelSelectEl = select;
+    document.addEventListener('click', (event) => {
+      if (!menu.hidden && !dropdown.contains(event.target)) {
+        this._setModelMenuOpen(false);
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !menu.hidden) {
+        this._setModelMenuOpen(false);
+      }
+    });
+
+    dropdown.append(trigger, menu);
+    headerRow.appendChild(dropdown);
+
+    this.modelDropdownEl = dropdown;
+    this.modelTriggerEl = trigger;
+    this.modelTriggerTextEl = triggerText;
+    this.modelMenuEl = menu;
+  }
+
+  _setModelMenuOpen(isOpen) {
+    if (!this.modelMenuEl || !this.modelTriggerEl || !this.modelDropdownEl) return;
+    this.modelMenuEl.hidden = !isOpen;
+    this.modelTriggerEl.setAttribute('aria-expanded', String(isOpen));
+    this.modelDropdownEl.classList.toggle('is-open', isOpen);
   }
 
   _getEffectiveTierForCharacter(character) {
@@ -271,25 +340,39 @@ export class StaffSidebar {
   }
 
   _syncModelTierUI(character) {
-    if (!this.modelSelectEl) return;
+    if (!this.modelTriggerEl || !this.modelTriggerTextEl) return;
     const { selection, effectiveTier, defaultTier } =
       this._getEffectiveTierForCharacter(character);
 
-    if (this.autoOptionEl) {
-      const defaultShort = MODEL_TIER_SHORT_LABELS[defaultTier] || 'Flash';
-      this.autoOptionEl.textContent = `Auto (Ikut Staf · ${defaultShort})`;
+    const defaultShort = MODEL_TIER_SHORT_LABELS[defaultTier] || 'Flash';
+    const autoLabel = `Auto (Ikut Staf · ${defaultShort})`;
+    if (this.autoOptionTextEl) {
+      this.autoOptionTextEl.textContent = autoLabel;
     }
 
-    this.modelSelectEl.value = selection;
-    this.modelSelectEl.dataset.tier = effectiveTier;
-    this.modelSelectEl.dataset.isOverride = String(selection !== 'auto');
+    const activeText =
+      selection === 'auto'
+        ? autoLabel
+        : MODEL_TIER_FULL_LABELS[selection] || autoLabel;
+    this.modelTriggerTextEl.textContent = activeText;
+    this.modelTriggerEl.dataset.tier = effectiveTier;
+    this.modelTriggerEl.dataset.isOverride = String(selection !== 'auto');
+
+    for (const [val, btn] of this.modelOptionButtons.entries()) {
+      const isSelected = val === selection;
+      btn.classList.toggle('is-selected', isSelected);
+      btn.setAttribute('aria-selected', String(isSelected));
+      if (val === 'auto') {
+        btn.dataset.tier = defaultTier;
+      }
+    }
 
     const tempVal =
       typeof character?.config?.temperature === 'number'
         ? character.config.temperature
         : 0.5;
     const effectiveFull = MODEL_TIER_FULL_LABELS[effectiveTier] || effectiveTier;
-    this.modelSelectEl.title =
+    this.modelTriggerEl.title =
       selection === 'auto'
         ? `Auto mengikut profil staf: ${effectiveFull} · Temp ${tempVal}`
         : `Override manual aktif: ${effectiveFull} · Temp ${tempVal}`;

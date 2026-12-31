@@ -804,7 +804,7 @@ function buildEffectiveSystemPrompt({
     );
   } else {
     contextLines.push(
-      `- Status alat Google Workspace: TIDAK DIAKTIFKAN pada pelayan ini (WORKSPACE_BRIDGE_URL / WORKSPACE_BRIDGE_SECRET belum ditetapkan). Jangan dakwa anda telah mengubah Drive, Calendar, atau Tasks secara langsung; bantu pengguna dengan draf teks yang sedia disalin dan maklumkan secara ringkas jika perlu.`
+      `- Status alat Google Workspace: TIDAK DIAKTIFKAN pada pelayan ini (WORKSPACE_BRIDGE_URL / WORKSPACE_BRIDGE_SECRET belum ditetapkan dalam .env / Netlify). Jika pengguna meminta anda mencari, menyemak, atau membaca fail sebenar dalam Google Drive, acara kalendar, atau tugasan, JANGAN reka atau teka kandungan fail tersebut; maklumkan dengan jujur dan ringkas bahawa sambungan Google Workspace Bridge belum diaktifkan dalam persekitaran ini, kemudian tawarkan bantuan draf teks jika perlu.`
     );
   }
 
