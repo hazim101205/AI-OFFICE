@@ -23,6 +23,12 @@ function createDefaultState() {
       lastBriefingAt: null,
       lastBriefingNarrative: '',
     },
+    preferences: {
+      lightingTheme: 'auto', // 'auto' | 'day' | 'sunset' | 'night'
+      soundEnabled: true,
+      hubSize: 'normal', // 'normal' | 'wide' | 'focus'
+      researchWebSearch: true,
+    },
     channels: {
       all: [],
     },
@@ -36,11 +42,18 @@ function loadState() {
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return createDefaultState();
+    const defaults = createDefaultState();
     return {
       version: 2,
       meta: {
-        ...createDefaultState().meta,
+        ...defaults.meta,
         ...(parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {}),
+      },
+      preferences: {
+        ...defaults.preferences,
+        ...(parsed.preferences && typeof parsed.preferences === 'object'
+          ? parsed.preferences
+          : {}),
       },
       channels:
         parsed.channels && typeof parsed.channels === 'object'
@@ -94,6 +107,20 @@ class OfficeStore {
     return { ...this.state.meta };
   }
 
+  getPreferences() {
+    return { ...this.state.preferences };
+  }
+
+  updatePreferences(patch) {
+    if (!patch || typeof patch !== 'object') return this.getPreferences();
+    this.state.preferences = {
+      ...this.state.preferences,
+      ...patch,
+    };
+    persistState(this.state);
+    return this.getPreferences();
+  }
+
   saveBriefingNarrative(narrative) {
     this.state.meta.lastBriefingAt = safeNowIso();
     this.state.meta.lastBriefingNarrative =
@@ -133,7 +160,8 @@ class OfficeStore {
   }
 
   /**
-   * Mengembalikan sejarah perbualan dalam format API Gemini [{ role: 'user'|'model', text }].
+   * Mengembalikan sejarah perbualan dalam format API Gemini [{ role: 'user'|'model', text }]
+   * dengan jaminan berselang-seli user/model dan berakhir pada 'model' sebelum prompt baharu.
    */
   getConversationHistoryForApi(channelId, maxMessages = 8) {
     const list = this.getMessages(channelId);
@@ -148,13 +176,25 @@ class OfficeStore {
       )
       .slice(-maxMessages);
 
-    return relevant.map((m) => ({
-      role: m.senderType === 'user' ? 'user' : 'model',
-      text:
+    const out = [];
+    for (const m of relevant) {
+      const role = m.senderType === 'user' ? 'user' : 'model';
+      const text =
         m.senderType === 'ai' && m.staffName
           ? `[${m.staffName}]: ${m.text.slice(0, 2200)}`
-          : m.text.slice(0, 2200),
-    }));
+          : m.text.slice(0, 2200);
+      if (out.length === 0 && role !== 'user') continue;
+      const prev = out[out.length - 1];
+      if (prev && prev.role === role) {
+        prev.text = `${prev.text}\n\n${text}`.slice(0, 2600);
+        continue;
+      }
+      out.push({ role, text });
+    }
+    while (out.length > 0 && out[out.length - 1].role === 'user') {
+      out.pop();
+    }
+    return out;
   }
 
   getTaskLogs(limit = 20) {
@@ -213,6 +253,58 @@ class OfficeStore {
   removeTaskLog(taskId) {
     this.state.taskLogs = this.state.taskLogs.filter((t) => t.id !== taskId);
     persistState(this.state);
+  }
+
+  getAnalytics() {
+    const logs = Array.isArray(this.state.taskLogs) ? this.state.taskLogs : [];
+    const byStaff = {};
+    let collabCount = 0;
+    let researchCount = 0;
+    let singleCount = 0;
+    let workspaceActions = 0;
+    let followupCount = 0;
+
+    for (const log of logs) {
+      if (log.mode === 'research') researchCount += 1;
+      else if (log.mode === 'collab') collabCount += 1;
+      else singleCount += 1;
+      if (log.status === 'followup') followupCount += 1;
+      workspaceActions += Number(log.actionsCount) || 0;
+      if (Array.isArray(log.staffIds)) {
+        for (const sid of log.staffIds) {
+          byStaff[sid] = (byStaff[sid] || 0) + 1;
+        }
+      }
+    }
+
+    const totalMessages = Object.values(this.state.channels || {}).reduce(
+      (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+      0
+    );
+
+    return {
+      totalTasks: logs.length,
+      singleCount,
+      collabCount,
+      researchCount,
+      workspaceActions,
+      followupCount,
+      totalMessages,
+      loginCount: Number(this.state.meta?.loginCount) || 1,
+      byStaff,
+    };
+  }
+
+  exportBackupJson() {
+    return JSON.stringify(
+      {
+        exportedAt: safeNowIso(),
+        app: 'AI-OFFICE',
+        ...this.state,
+      },
+      null,
+      2
+    );
   }
 
   buildPreviousWorkContext(limit = 6) {

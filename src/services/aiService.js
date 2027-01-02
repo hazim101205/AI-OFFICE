@@ -1,12 +1,60 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const NETLIFY_GEMINI_ENDPOINT = '/api/gemini';
 const FRONTEND_REQUEST_TIMEOUT_MS = 90000;
-const FALLBACK_HTTP_STATUSES = new Set([404, 429, 503]);
+const DIRECT_PRIMARY_TIMEOUT_MS = 22000;
+const DIRECT_FINAL_TIMEOUT_MS = 32000;
+const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503, 504]);
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
+const EXTRA_FALLBACK_MODELS = [
+  { tier: 'flash', model: 'gemini-2.5-flash' },
+  { tier: 'lite', model: 'gemini-2.5-flash-lite' },
+];
 const DEFAULT_TEMPERATURE = 0.5;
 const MIN_TEMPERATURE = 0.1;
 const MAX_TEMPERATURE = 1.0;
+
+const DIRECT_MODEL_COOLDOWN = new Map();
+
+function markDirectModelCooldown(model, status) {
+  if (!model) return;
+  const now = Date.now();
+  if (status === 404) {
+    DIRECT_MODEL_COOLDOWN.set(model, now + 120_000);
+  } else if (status === 429) {
+    DIRECT_MODEL_COOLDOWN.set(model, now + 25_000);
+  } else if (status === 503 || status === 504) {
+    DIRECT_MODEL_COOLDOWN.set(model, now + 15_000);
+  }
+}
+
+function isDirectModelCooling(model) {
+  const until = DIRECT_MODEL_COOLDOWN.get(model);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    DIRECT_MODEL_COOLDOWN.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function delayAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AIServiceError('Permintaan AI telah dibatalkan.', { code: 'ABORTED' }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new AIServiceError('Permintaan AI telah dibatalkan.', { code: 'ABORTED' }));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 const TIER_DEFAULT_MODELS = {
   pro: 'gemini-helium',
@@ -56,9 +104,9 @@ export function getGeminiModel() {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_GEMINI_MODEL;
 }
 
-function resolveDirectTierModel(tier) {
+function resolveDirectTierModel(tier, { allowGeneric = false } = {}) {
   const envGeneric =
-    typeof import.meta.env.VITE_GEMINI_MODEL === 'string'
+    allowGeneric && typeof import.meta.env.VITE_GEMINI_MODEL === 'string'
       ? import.meta.env.VITE_GEMINI_MODEL.trim()
       : '';
   if (tier === 'pro') {
@@ -90,20 +138,31 @@ function resolveDirectModelCandidates({ explicitModel, modelTier }) {
   if (explicitModel) {
     rawEntries.push({ tier: requestedTier, model: explicitModel });
   }
-  for (const tier of tierChain) {
-    rawEntries.push({ tier, model: resolveDirectTierModel(tier) });
-  }
+  tierChain.forEach((tier, idx) => {
+    rawEntries.push({
+      tier,
+      model: resolveDirectTierModel(tier, { allowGeneric: idx === 0 }),
+    });
+    if (idx === 0) {
+      rawEntries.push({ tier, model: TIER_DEFAULT_MODELS[tier] });
+    }
+  });
   rawEntries.push({ tier: 'lite', model: DEFAULT_SAFE_MODEL });
+  for (const extra of EXTRA_FALLBACK_MODELS) {
+    rawEntries.push(extra);
+  }
 
-  const candidates = [];
+  const deduped = [];
   const seen = new Set();
   for (const entry of rawEntries) {
     if (entry.model && !seen.has(entry.model)) {
       seen.add(entry.model);
-      candidates.push(entry);
+      deduped.push(entry);
     }
   }
-  return candidates;
+  const healthy = deduped.filter((c) => !isDirectModelCooling(c.model));
+  const cooling = deduped.filter((c) => isDirectModelCooling(c.model));
+  return healthy.length > 0 ? [...healthy, ...cooling] : deduped;
 }
 
 /**
@@ -274,13 +333,24 @@ function extractGroundingSources(data) {
 
 function sanitizeHistoryForApi(rawHistory) {
   if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
-  return rawHistory
-    .slice(-10)
-    .filter((m) => (m?.role === 'user' || m?.role === 'model') && typeof m?.text === 'string' && m.text.trim())
-    .map((m) => ({
-      role: m.role,
-      text: m.text.trim().slice(0, 3500),
-    }));
+  const out = [];
+  for (const m of rawHistory.slice(-10)) {
+    const role = m?.role === 'user' || m?.role === 'model' ? m.role : '';
+    const text = typeof m?.text === 'string' ? m.text.trim() : '';
+    if (!role || !text) continue;
+    const clipped = text.slice(0, 3500);
+    if (out.length === 0 && role !== 'user') continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) {
+      prev.text = `${prev.text}\n\n${clipped}`.slice(0, 3500);
+      continue;
+    }
+    out.push({ role, text: clipped });
+  }
+  while (out.length > 0 && out[out.length - 1].role === 'user') {
+    out.pop();
+  }
+  return out;
 }
 
 async function callNetlifyGeminiFunction({
@@ -504,14 +574,31 @@ async function callDirectGeminiApi({
 
   for (let idx = 0; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx];
+    const isLast = idx === candidates.length - 1;
+    const timeoutMs = isLast ? DIRECT_FINAL_TIMEOUT_MS : DIRECT_PRIMARY_TIMEOUT_MS;
     const targetModel = candidate.model;
     const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
 
     let activePayload = payload;
-    let response;
+    let response = null;
     let data = null;
 
     const executeFetch = async (bodyPayload) => {
+      const reqCtrl = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        reqCtrl.abort();
+      }, timeoutMs);
+      const onExtAbort = () => reqCtrl.abort();
+      if (signal) {
+        if (signal.aborted) {
+          clearTimeout(timer);
+          throw new AIServiceError('Permintaan AI telah dibatalkan.', { code: 'ABORTED' });
+        }
+        signal.addEventListener('abort', onExtAbort, { once: true });
+      }
+
       let resp;
       try {
         resp = await fetch(endpoint, {
@@ -521,10 +608,13 @@ async function callDirectGeminiApi({
             'x-goog-api-key': apiKey,
           },
           body: JSON.stringify(bodyPayload),
-          signal,
+          signal: reqCtrl.signal,
         });
       } catch (err) {
         if (err?.name === 'AbortError') {
+          if (timedOut) {
+            return { resp: null, parsed: null, timedOut: true };
+          }
           throw new AIServiceError('Permintaan AI telah dibatalkan.', {
             code: 'ABORTED',
             cause: err,
@@ -534,6 +624,9 @@ async function callDirectGeminiApi({
           'Gagal menghubungi pelayan Gemini AI. Sila semak sambungan internet anda dan cuba lagi.',
           { code: 'NETWORK_ERROR', cause: err }
         );
+      } finally {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onExtAbort);
       }
 
       let parsed = null;
@@ -542,10 +635,21 @@ async function callDirectGeminiApi({
       } catch {
         parsed = null;
       }
-      return { resp, parsed };
+      return { resp, parsed, timedOut: false };
     };
 
-    ({ resp: response, parsed: data } = await executeFetch(activePayload));
+    let timedOut = false;
+    ({ resp: response, parsed: data, timedOut } = await executeFetch(activePayload));
+
+    if (timedOut) {
+      markDirectModelCooldown(targetModel, 504);
+      attemptedModels.push(targetModel);
+      if (!isLast) continue;
+      throw new AIServiceError(
+        `Model AI "${targetModel}" mengambil masa terlalu lama untuk membalas. Sila cuba semula atau pilih mod Pantas (Lite).`,
+        { code: 'TIMEOUT', status: 504 }
+      );
+    }
 
     if (
       !response.ok &&
@@ -554,19 +658,44 @@ async function callDirectGeminiApi({
       !/api key/i.test(data?.error?.message || '')
     ) {
       activePayload = basePayload;
-      ({ resp: response, parsed: data } = await executeFetch(activePayload));
+      ({ resp: response, parsed: data, timedOut } = await executeFetch(activePayload));
+      if (timedOut) {
+        markDirectModelCooldown(targetModel, 504);
+        attemptedModels.push(targetModel);
+        if (!isLast) continue;
+        throw new AIServiceError(
+          `Model AI "${targetModel}" mengambil masa terlalu lama untuk membalas.`,
+          { code: 'TIMEOUT', status: 504 }
+        );
+      }
+    }
+
+    if (isLast && !response.ok && response.status === 429) {
+      await delayAbortable(2200, signal);
+      ({ resp: response, parsed: data, timedOut } = await executeFetch(activePayload));
+      if (timedOut) {
+        throw new AIServiceError(
+          `Model AI "${targetModel}" mengambil masa terlalu lama selepas cubaan semula.`,
+          { code: 'TIMEOUT', status: 504 }
+        );
+      }
     }
 
     if (!response.ok) {
+      const apiMessage = data?.error?.message || '';
+      const isApiKeyErr = response.status === 400 && /api key/i.test(apiMessage);
+      if (!isApiKeyErr) {
+        markDirectModelCooldown(targetModel, response.status);
+      }
       attemptedModels.push(targetModel);
       if (
+        !isApiKeyErr &&
         FALLBACK_HTTP_STATUSES.has(response.status) &&
         idx < candidates.length - 1
       ) {
         continue;
       }
 
-      const apiMessage = data?.error?.message || '';
       const triedSummary =
         attemptedModels.length > 1
           ? ` (Model dicuba: ${attemptedModels.join(' → ')})`
@@ -580,6 +709,7 @@ async function callDirectGeminiApi({
       );
     }
 
+    DIRECT_MODEL_COOLDOWN.delete(targetModel);
     const text = extractReplyText(data);
     return {
       text,
@@ -760,5 +890,49 @@ export async function fetchWorkspaceBriefing({ signal } = {}) {
     if (signal) {
       signal.removeEventListener('abort', handleAbort);
     }
+  }
+}
+
+/**
+ * Menyemak status kesihatan pelayan AI, tahap model aktif, dan sambungan Workspace Bridge.
+ */
+export async function fetchSystemHealth() {
+  const localFallback = {
+    ok: true,
+    mode: import.meta.env.DEV ? 'local-direct' : 'edge',
+    apiKeyConfigured: isApiKeyConfigured(),
+    workspaceEnabled: false,
+    models: {
+      pro: resolveDirectTierModel('pro', { allowGeneric: true }),
+      flash: resolveDirectTierModel('flash'),
+      lite: resolveDirectTierModel('lite'),
+    },
+    coolingModels: [],
+  };
+
+  if (import.meta.env.DEV && netlifyEdgeMissingInDev) {
+    return localFallback;
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 7000);
+  try {
+    const resp = await fetch(NETLIFY_GEMINI_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'health' }),
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) return localFallback;
+    const data = await resp.json();
+    return {
+      ...localFallback,
+      ...data,
+      mode: 'edge',
+    };
+  } catch {
+    return localFallback;
+  } finally {
+    clearTimeout(timer);
   }
 }

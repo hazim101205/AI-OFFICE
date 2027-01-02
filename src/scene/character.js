@@ -1116,8 +1116,10 @@ export class ChibiCharacter {
     if (newMode !== 'work' && newMode !== 'rest') return;
 
     if (newMode === 'work') {
-      // Batalkan sebarang aktiviti santai / rondaan serta-merta!
+      // Batalkan sebarang aktiviti santai / rondaan / huddle serta-merta!
       this.targetMode = 'work';
+      this.huddleSpot = null;
+      this.isSpeakingInHuddle = false;
       this.idleCountdown = 0;
       this._releaseReservedSpot();
       this.activeIdleSpot = null;
@@ -1153,6 +1155,8 @@ export class ChibiCharacter {
 
     this.targetMode = 'rest';
     this.isAiProcessing = false;
+    this.huddleSpot = null;
+    this.isSpeakingInHuddle = false;
     this._walkToSofa();
   }
 
@@ -1160,6 +1164,9 @@ export class ChibiCharacter {
     if (this._bubbleTimer) {
       clearTimeout(this._bubbleTimer);
       this._bubbleTimer = null;
+    }
+    if (this.labelEl?.parentElement) {
+      this.labelEl.parentElement.remove();
     }
     this._releaseReservedSpot();
   }

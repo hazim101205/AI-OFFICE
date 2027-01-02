@@ -8,12 +8,15 @@ import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter, ActivitySpotCoordinator } from './scene/character.js';
 import { buildCollaborationFx } from './scene/collaborationFx.js';
 import { CommandHub } from './ui/commandHub.js';
+import { escapeHtml } from './ui/markdownRenderer.js';
 import {
   generateStaffReply,
   fetchWorkspaceBriefing,
+  fetchSystemHealth,
   isApiKeyConfigured,
 } from './services/aiService.js';
 import { officeStore } from './services/officeStore.js';
+import { soundFx } from './services/soundFx.js';
 import {
   planTeamApproach,
   runCollaborativeTask,
@@ -32,8 +35,8 @@ function showErrorBanner(title, detail) {
     document.getElementById('app').appendChild(banner);
   }
   banner.innerHTML = `
-    <strong>${title}</strong>
-    <p>${detail}</p>
+    <strong>${escapeHtml(title)}</strong>
+    <p>${escapeHtml(detail)}</p>
   `;
 }
 
@@ -206,6 +209,169 @@ const loungeLight = new THREE.PointLight(0xfde68a, 0.55, 10);
 loungeLight.position.set(-2.4, 2.3, 3.6);
 scene.add(loungeLight);
 
+// 6b. Sistem Suasana Pencahayaan Pejabat 3D (Auto Waktu MY / Siang / Senja / Malam)
+const LIGHTING_THEMES = {
+  day: {
+    label: 'Siang',
+    icon: '☀️',
+    bg: new THREE.Color(0xdce7f3),
+    hemiSky: new THREE.Color(0xf8fafc),
+    hemiGround: new THREE.Color(0xdbe4ef),
+    hemiIntensity: 1.02,
+    sunColor: new THREE.Color(0xfffaf0),
+    sunIntensity: 1.32,
+    sunPos: new THREE.Vector3(13, 22, 12),
+    studyIntensity: 0.58,
+    studioIntensity: 0.6,
+    loungeIntensity: 0.55,
+    exposure: 1.05,
+    bodyClass: 'theme-day',
+  },
+  sunset: {
+    label: 'Senja',
+    icon: '🌇',
+    bg: new THREE.Color(0xd8c2bc),
+    hemiSky: new THREE.Color(0xffedd5),
+    hemiGround: new THREE.Color(0x9a7b86),
+    hemiIntensity: 0.78,
+    sunColor: new THREE.Color(0xfdba74),
+    sunIntensity: 1.22,
+    sunPos: new THREE.Vector3(18, 12, 10),
+    studyIntensity: 1.05,
+    studioIntensity: 0.85,
+    loungeIntensity: 1.15,
+    exposure: 0.98,
+    bodyClass: 'theme-sunset',
+  },
+  night: {
+    label: 'Malam',
+    icon: '🌙',
+    bg: new THREE.Color(0x0f172a),
+    hemiSky: new THREE.Color(0x475569),
+    hemiGround: new THREE.Color(0x1e293b),
+    hemiIntensity: 0.52,
+    sunColor: new THREE.Color(0x93c5fd),
+    sunIntensity: 0.48,
+    sunPos: new THREE.Vector3(-10, 18, 14),
+    studyIntensity: 1.65,
+    studioIntensity: 1.55,
+    loungeIntensity: 1.6,
+    exposure: 0.92,
+    bodyClass: 'theme-night',
+  },
+};
+
+const LIGHTING_CYCLE = ['auto', 'day', 'sunset', 'night'];
+const savedPrefs = officeStore.getPreferences();
+let selectedLightingMode = LIGHTING_CYCLE.includes(savedPrefs.lightingTheme)
+  ? savedPrefs.lightingTheme
+  : 'auto';
+
+function getMalaysiaHour() {
+  try {
+    const h = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        hour: '2-digit',
+        hour12: false,
+      }).format(new Date())
+    );
+    return Number.isFinite(h) ? h : new Date().getHours();
+  } catch {
+    return new Date().getHours();
+  }
+}
+
+function getEffectiveLightingKey() {
+  if (selectedLightingMode !== 'auto') return selectedLightingMode;
+  const h = getMalaysiaHour();
+  if (h >= 7 && h < 17) return 'day';
+  if (h >= 17 && h < 20) return 'sunset';
+  return 'night';
+}
+
+function syncLightingButtonUI() {
+  const effectiveKey = getEffectiveLightingKey();
+  const preset = LIGHTING_THEMES[effectiveKey] || LIGHTING_THEMES.day;
+  const iconEl = document.getElementById('lighting-icon');
+  const labelEl = document.getElementById('lighting-label');
+  if (iconEl) {
+    iconEl.textContent = selectedLightingMode === 'auto' ? '🌗' : preset.icon;
+  }
+  if (labelEl) {
+    labelEl.textContent =
+      selectedLightingMode === 'auto' ? `Auto · ${preset.label}` : preset.label;
+  }
+  document.body.classList.remove('theme-day', 'theme-sunset', 'theme-night');
+  document.body.classList.add(preset.bodyClass);
+}
+
+function applyLightingInstant() {
+  const preset = LIGHTING_THEMES[getEffectiveLightingKey()] || LIGHTING_THEMES.day;
+  scene.background.copy(preset.bg);
+  hemiLight.color.copy(preset.hemiSky);
+  hemiLight.groundColor.copy(preset.hemiGround);
+  hemiLight.intensity = preset.hemiIntensity;
+  sunLight.color.copy(preset.sunColor);
+  sunLight.intensity = preset.sunIntensity;
+  sunLight.position.copy(preset.sunPos);
+  studyFillLight.intensity = preset.studyIntensity;
+  studioFillLight.intensity = preset.studioIntensity;
+  loungeLight.intensity = preset.loungeIntensity;
+  renderer.toneMappingExposure = preset.exposure;
+  syncLightingButtonUI();
+}
+
+function updateLightingSmooth(dt) {
+  const preset = LIGHTING_THEMES[getEffectiveLightingKey()] || LIGHTING_THEMES.day;
+  const alpha = Math.min(1, dt * 3.2);
+  scene.background.lerp(preset.bg, alpha);
+  hemiLight.color.lerp(preset.hemiSky, alpha);
+  hemiLight.groundColor.lerp(preset.hemiGround, alpha);
+  hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, preset.hemiIntensity, alpha);
+  sunLight.color.lerp(preset.sunColor, alpha);
+  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, preset.sunIntensity, alpha);
+  sunLight.position.lerp(preset.sunPos, alpha);
+  studyFillLight.intensity = THREE.MathUtils.lerp(studyFillLight.intensity, preset.studyIntensity, alpha);
+  studioFillLight.intensity = THREE.MathUtils.lerp(studioFillLight.intensity, preset.studioIntensity, alpha);
+  loungeLight.intensity = THREE.MathUtils.lerp(loungeLight.intensity, preset.loungeIntensity, alpha);
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(
+    renderer.toneMappingExposure,
+    preset.exposure,
+    alpha
+  );
+}
+
+function cycleLightingMode() {
+  const idx = LIGHTING_CYCLE.indexOf(selectedLightingMode);
+  selectedLightingMode = LIGHTING_CYCLE[(idx + 1) % LIGHTING_CYCLE.length];
+  officeStore.updatePreferences({ lightingTheme: selectedLightingMode });
+  syncLightingButtonUI();
+  soundFx.playClick();
+}
+
+applyLightingInstant();
+
+// 6c. Inisialisasi Kesan Bunyi Pejabat
+soundFx.setEnabled(savedPrefs.soundEnabled !== false);
+function syncSoundButtonUI() {
+  const btn = document.getElementById('btn-toggle-sound');
+  const icon = document.getElementById('sound-icon');
+  const on = soundFx.isEnabled();
+  if (btn) btn.setAttribute('aria-pressed', String(on));
+  if (icon) icon.textContent = on ? '🔊' : '🔇';
+}
+syncSoundButtonUI();
+
+document.getElementById('btn-cycle-lighting')?.addEventListener('click', cycleLightingMode);
+document.getElementById('btn-toggle-sound')?.addEventListener('click', () => {
+  const next = !soundFx.isEnabled();
+  soundFx.setEnabled(next);
+  officeStore.updatePreferences({ soundEnabled: next });
+  syncSoundButtonUI();
+  if (next) soundFx.playClick();
+});
+
 // 7. Bina Pejabat, Perabot & Kesan Visual 3D Kolaborasi (Fasa 8)
 const officeRoom = buildOfficeRoom();
 scene.add(officeRoom.group);
@@ -243,6 +409,7 @@ function selectCharacter(character) {
   if (!character) return;
   selectedCharacter = character;
   updateSelectionHighlights(character);
+  soundFx.playClick();
   if (commandHub) {
     commandHub.open(character.id);
   }
@@ -411,6 +578,7 @@ function fireHuddleExchangeFx(fromId, toId, snippet) {
       toChar.group.position,
       colorHex
     );
+    soundFx.playOrb();
   }
 }
 
@@ -500,7 +668,7 @@ async function runSingleStaffOperation({
     staffName: character.config.name,
     modelTier,
     temperature,
-    conversationHistory: history.slice(0, -1), // elakkan duplikasi mesej semasa
+    conversationHistory: history,
     signal: op.abortController.signal,
   });
 
@@ -547,9 +715,12 @@ async function runSingleStaffOperation({
     actionsExecuted,
   });
 
+  soundFx.playDone();
   commandHub.hideLiveTheater();
   if (commandHub.getActiveChannel() === op.channelId) {
     commandHub.renderMessages();
+  } else {
+    commandHub.markChannelUnread(op.channelId);
   }
   commandHub.setBriefingData(commandHub.latestBriefing);
 }
@@ -560,10 +731,12 @@ async function handleHubSubmit({
   mode, // 'auto' | 'collab' | 'research'
   selectedTeamIds,
   researchDepth,
+  researchWebSearch = true,
   modelTierSelection,
   modelTierEffective,
 }) {
   if (activeOperation) return;
+  soundFx.playSend();
 
   const modeBadge =
     mode === 'research'
@@ -615,6 +788,7 @@ async function handleHubSubmit({
         staffConfigs: CHARACTER_CONFIGS,
         depth: researchDepth,
         modelTier: modelTierSelection,
+        enableWebSearch: researchWebSearch,
         signal: abortController.signal,
         shouldFinishEarly: () => Boolean(op.finishResearchEarly),
         onEvent: (ev) => {
@@ -700,9 +874,12 @@ async function handleHubSubmit({
         summary: `Laporan Deep Research (${res.completedRounds} pusingan): ${summarizeCleanPreview(res.text)}`,
       });
 
+      soundFx.playDone();
       commandHub.hideLiveTheater();
       if (commandHub.getActiveChannel() === channelId) {
         commandHub.renderMessages();
+      } else {
+        commandHub.markChannelUnread(channelId);
       }
       commandHub.setBriefingData(commandHub.latestBriefing);
       return;
@@ -856,14 +1033,18 @@ async function handleHubSubmit({
       actionsExecuted: collabResult.actionsExecuted,
     });
 
+    soundFx.playDone();
     commandHub.hideLiveTheater();
     if (commandHub.getActiveChannel() === channelId) {
       commandHub.renderMessages();
+    } else {
+      commandHub.markChannelUnread(channelId);
     }
     commandHub.setBriefingData(commandHub.latestBriefing);
   } catch (err) {
     if (activeOperation !== op) return;
     activeOperation = null;
+    soundFx.playError();
 
     if (op.isHuddle) {
       releaseHuddle(op.participantIds, 'Maaf, berlaku ralat semasa sesi.');
@@ -991,14 +1172,32 @@ commandHub = new CommandHub({
     }
   },
   onRefreshBriefing: () => runLoginBriefing(true),
+  onRetryPrompt: ({ channelId, prompt, mode, preferLite }) => {
+    if (activeOperation || !prompt) return;
+    const { selection, effectiveTier } = commandHub.getSelectedModelTier(channelId);
+    const nextTier = preferLite ? 'lite' : selection;
+    handleHubSubmit({
+      channelId,
+      prompt,
+      mode: mode || 'auto',
+      selectedTeamIds: Array.from(commandHub.selectedTeamIds || []),
+      researchDepth: Number(commandHub.researchDepthSelectEl?.value) || 6,
+      researchWebSearch: commandHub.researchWebSearch !== false,
+      modelTierSelection: nextTier,
+      modelTierEffective: preferLite ? 'lite' : effectiveTier,
+    });
+  },
   onSaveToDrive: (msg) => {
     const targetStaffId = msg.staffId && charactersById.has(msg.staffId) ? msg.staffId : 'aina';
     commandHub.switchChannel(targetStaffId);
     commandHub.setInteractionMode('auto');
     const titleHint =
       msg.kind === 'research' ? 'Laporan Deep Research AI-OFFICE' : 'Pelan Kolaborasi Pasukan AI-OFFICE';
-    const excerpt = String(msg.text || '').slice(0, 2600);
-    commandHub.inputEl.value = `Cipta dokumen Google Docs baharu bertajuk "${titleHint}" terus ke Google Drive dengan kandungan berikut:\n\n${excerpt}`;
+    const excerpt = String(msg.text || '').slice(0, 14000);
+    const nextPrompt = `Cipta dokumen Google Docs baharu bertajuk "${titleHint}" terus ke Google Drive dengan kandungan berikut:\n\n${excerpt}`;
+    commandHub.inputEl.value = nextPrompt;
+    commandHub.draftByChannel.set(targetStaffId, nextPrompt);
+    commandHub._autoResizeInput();
     commandHub.inputEl.focus();
   },
   onSelectChannel: (channelId) => {
@@ -1196,6 +1395,59 @@ function handlePointerUp(event) {
   }
 }
 
+// Modal Pintasan Kekunci & Diagnostik Kesihatan Sistem
+const shortcutsModalEl = document.getElementById('shortcuts-modal');
+const modalHealthEl = document.getElementById('modal-system-health');
+
+function renderModalHealth(health) {
+  if (!modalHealthEl) return;
+  if (!health) {
+    modalHealthEl.textContent = 'Menyemak status pelayan AI...';
+    return;
+  }
+  const cooling = Array.isArray(health.coolingModels) ? health.coolingModels : [];
+  modalHealthEl.innerHTML = `
+    <div class="health-grid">
+      <div class="health-row"><span>Mod Pelayan</span><strong>${health.mode === 'edge' ? 'Netlify Edge (/api/gemini)' : 'Mod Pembangunan Lokal'}</strong></div>
+      <div class="health-row"><span>Kunci API Gemini</span><strong class="${health.apiKeyConfigured ? 'ok-text' : 'warn-text'}">${health.apiKeyConfigured ? '✓ Aktif' : '✕ Belum Ditetapkan'}</strong></div>
+      <div class="health-row"><span>Google Workspace</span><strong class="${health.workspaceEnabled ? 'ok-text' : 'muted-text'}">${health.workspaceEnabled ? '✓ Bersambung' : '○ Tidak Aktif (Lokal)'}</strong></div>
+      <div class="health-row"><span>Model Pro / Flash / Lite</span><strong>${escapeHtml(health.models?.pro || '-')} · ${escapeHtml(health.models?.flash || '-')} · ${escapeHtml(health.models?.lite || '-')}</strong></div>
+      <div class="health-row"><span>Sandaran Automatik</span><strong class="ok-text">${cooling.length > 0 ? `Aktif (${cooling.map((c) => escapeHtml(c.model)).join(', ')} dalam cooldown)` : '✓ Semua Tahap Sedia (Auto-Fallback Aktif)'}</strong></div>
+    </div>
+  `;
+}
+
+async function refreshSystemHealth() {
+  const health = await fetchSystemHealth();
+  commandHub.setSystemHealth(health);
+  renderModalHealth(health);
+}
+
+function setShortcutsModalOpen(open) {
+  if (!shortcutsModalEl) return;
+  shortcutsModalEl.hidden = !open;
+  if (open) {
+    refreshSystemHealth();
+  }
+}
+
+document.getElementById('btn-shortcuts-help')?.addEventListener('click', () => {
+  soundFx.playClick();
+  setShortcutsModalOpen(shortcutsModalEl?.hidden !== false);
+});
+document.getElementById('btn-close-shortcuts')?.addEventListener('click', () => {
+  setShortcutsModalOpen(false);
+});
+shortcutsModalEl?.addEventListener('click', (event) => {
+  if (event.target === shortcutsModalEl) setShortcutsModalOpen(false);
+});
+
+function isTypingInField(target) {
+  if (!target) return false;
+  const tag = (target.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
 function handleKeyDown(event) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
@@ -1204,10 +1456,42 @@ function handleKeyDown(event) {
     } else {
       commandHub.open('all');
     }
+    soundFx.playClick();
     return;
   }
-  if (event.key === 'Escape' && commandHub.isOpen()) {
-    commandHub.close();
+  if (event.key === 'Escape') {
+    if (shortcutsModalEl && !shortcutsModalEl.hidden) {
+      setShortcutsModalOpen(false);
+      return;
+    }
+    if (commandHub.isOpen()) {
+      commandHub.close();
+    }
+    return;
+  }
+
+  if (isTypingInField(event.target) || event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+
+  // Pintasan 1–6 untuk lompat kamera terus ke setiap bilik!
+  if (event.key >= '1' && event.key <= '6') {
+    const view = ROOM_VIEWS[Number(event.key) - 1];
+    if (view) {
+      focusRoomView(view.id);
+      soundFx.playClick();
+    }
+    return;
+  }
+
+  if (event.key.toLowerCase() === 'l') {
+    cycleLightingMode();
+    return;
+  }
+
+  if (event.key === '?') {
+    event.preventDefault();
+    setShortcutsModalOpen(shortcutsModalEl?.hidden !== false);
   }
 }
 
@@ -1249,6 +1533,7 @@ function animate() {
   furniture.update(elapsed);
   collabFx.update(delta, elapsed);
   characters.forEach((ch) => ch.update(delta, elapsed));
+  updateLightingSmooth(delta);
 
   // Kemas kini pemasa langsung Teater AI
   if (activeOperation) {
@@ -1290,8 +1575,9 @@ function animate() {
 
 animate();
 
-// Jalankan Taklimat Log Masuk Automatik setiap kali pengguna masuk ke AI-OFFICE!
+// Jalankan Taklimat Log Masuk Automatik & Semakan Kesihatan Sistem AI
 runLoginBriefing(false);
+refreshSystemHealth();
 
 // Pembersihan HMR Vite
 if (import.meta.hot) {

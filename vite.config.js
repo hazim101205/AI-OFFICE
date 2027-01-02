@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -30,10 +31,14 @@ function localEdgeGeminiPlugin(mode) {
           }
           const rawBody = Buffer.concat(chunks);
 
-          const edgeUrl = pathToFileURL(
-            path.resolve(process.cwd(), 'netlify/edge-functions/gemini.js')
-          ).href;
-          const mod = await import(`${edgeUrl}?t=${Date.now()}`);
+          const edgePath = path.resolve(
+            process.cwd(),
+            'netlify/edge-functions/gemini.js'
+          );
+          const edgeUrl = pathToFileURL(edgePath).href;
+          // Guna mtime fail supaya modul hanya dimuat semula bila fail diubah (kekalkan cache cooldown & elak kebocoran memori ESM)
+          const mtime = Math.floor(fs.statSync(edgePath).mtimeMs);
+          const mod = await import(`${edgeUrl}?v=${mtime}`);
           const handler = mod.default;
 
           const headers = new Headers();
@@ -79,6 +84,16 @@ function localEdgeGeminiPlugin(mode) {
 
 export default defineConfig(({ mode }) => ({
   plugins: [localEdgeGeminiPlugin(mode)],
+  build: {
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     open: false,

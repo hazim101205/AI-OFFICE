@@ -1,15 +1,51 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_TOOL_TURNS = 6;
-const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503]);
+const FALLBACK_HTTP_STATUSES = new Set([400, 404, 429, 500, 503, 504]);
 
-// Had keselamatan panjang untuk Netlify Edge Functions (bebas had 10 saat)
-const GEMINI_SAFETY_TIMEOUT_MS = 35000;
+// Had keselamatan pintar mengikut tahap (elak 1 model lambat membazir masa model sandaran)
+const GEMINI_PRIMARY_TIMEOUT_MS = 22000;
+const GEMINI_FINAL_TIMEOUT_MS = 32000;
 const BRIDGE_SAFETY_TIMEOUT_MS = 35000;
 
 const DEFAULT_SAFE_MODEL = 'gemini-3.5-flash-lite';
+const EXTRA_FALLBACK_MODELS = [
+  { tier: 'flash', model: 'gemini-2.5-flash' },
+  { tier: 'lite', model: 'gemini-2.5-flash-lite' },
+];
 const DEFAULT_TEMPERATURE = 0.5;
 const MIN_TEMPERATURE = 0.1;
 const MAX_TEMPERATURE = 1.0;
+
+// Cache kesihatan model peringkat modul (kekal merentasi pusingan Deep Research / Kolaborasi)
+const PERSISTENT_THINKING_UNSUPPORTED = new Set();
+const PERSISTENT_SEARCH_UNSUPPORTED = new Set();
+const MODEL_COOLDOWN_UNTIL = new Map(); // model -> { until: number, reason: string }
+
+function markModelCooldown(model, status) {
+  if (!model) return;
+  const now = Date.now();
+  if (status === 404) {
+    MODEL_COOLDOWN_UNTIL.set(model, { until: now + 120_000, reason: 'HTTP 404' });
+  } else if (status === 429) {
+    MODEL_COOLDOWN_UNTIL.set(model, { until: now + 25_000, reason: 'HTTP 429' });
+  } else if (status === 503 || status === 504) {
+    MODEL_COOLDOWN_UNTIL.set(model, { until: now + 15_000, reason: `HTTP ${status}` });
+  }
+}
+
+function isModelCoolingDown(model) {
+  const entry = MODEL_COOLDOWN_UNTIL.get(model);
+  if (!entry) return false;
+  if (Date.now() >= entry.until) {
+    MODEL_COOLDOWN_UNTIL.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const TIER_DEFAULT_MODELS = {
   pro: 'gemini-helium',
@@ -364,10 +400,22 @@ function sanitizeConversationHistory(rawHistory) {
     const role = msg?.role === 'model' ? 'model' : msg?.role === 'user' ? 'user' : '';
     const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
     if (!role || !text) continue;
+    const clipped = text.slice(0, 3500);
+    // Gemini API mewajibkan sejarah bermula dengan 'user' dan berselang-seli user/model
+    if (formatted.length === 0 && role !== 'user') continue;
+    const prev = formatted[formatted.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0].text = `${prev.parts[0].text}\n\n${clipped}`.slice(0, 3500);
+      continue;
+    }
     formatted.push({
       role,
-      parts: [{ text: text.slice(0, 3500) }],
+      parts: [{ text: clipped }],
     });
+  }
+  // Pastikan giliran terakhir sejarah ialah 'model' sebelum mesej 'user' baharu ditambah
+  while (formatted.length > 0 && formatted[formatted.length - 1].role === 'user') {
+    formatted.pop();
   }
   return formatted;
 }
@@ -462,8 +510,8 @@ function resolveTemperature(rawValue, fallbackTemperature = DEFAULT_TEMPERATURE)
   return Math.round(clamped * 100) / 100;
 }
 
-function resolveModelForTier(tier) {
-  const envGeneric = sanitizeModelName(getEnv('GEMINI_MODEL'));
+function resolveModelForTier(tier, { allowGeneric = false } = {}) {
+  const envGeneric = allowGeneric ? sanitizeModelName(getEnv('GEMINI_MODEL')) : '';
   if (tier === 'pro') {
     return (
       sanitizeModelName(getEnv('GEMINI_MODEL_PRO')) ||
@@ -499,21 +547,37 @@ function resolveModelCandidates({ requestedModel, modelTier, roomKey }) {
     rawEntries.push({ tier: requestedTier, model: explicitModel });
   }
 
-  for (const tier of tierChain) {
-    rawEntries.push({ tier, model: resolveModelForTier(tier) });
+  // Hanya benarkan GEMINI_MODEL umum pada tahap utama supaya ia tidak menimpa rantaian sandaran flash/lite
+  tierChain.forEach((tier, idx) => {
+    rawEntries.push({
+      tier,
+      model: resolveModelForTier(tier, { allowGeneric: idx === 0 }),
+    });
+    if (idx === 0) {
+      // Sentiasa sertakan model lalai tahap itu juga jika env generic berbeza
+      rawEntries.push({ tier, model: TIER_DEFAULT_MODELS[tier] });
+    }
+  });
+
+  // Pastikan sentiasa ada model sandaran selamat lintas-generasi (stabil pada pelan percuma)
+  rawEntries.push({ tier: 'lite', model: DEFAULT_SAFE_MODEL });
+  for (const extra of EXTRA_FALLBACK_MODELS) {
+    rawEntries.push(extra);
   }
 
-  // Pastikan sentiasa ada model sandaran selamat terakhir
-  rawEntries.push({ tier: 'lite', model: DEFAULT_SAFE_MODEL });
-
-  const candidates = [];
+  const deduped = [];
   const seenModels = new Set();
   for (const entry of rawEntries) {
     if (entry.model && !seenModels.has(entry.model)) {
       seenModels.add(entry.model);
-      candidates.push(entry);
+      deduped.push(entry);
     }
   }
+
+  // Susun model yang sedang sihat dahulu; model dalam cooldown diletakkan di hujung sebagai sandaran terakhir
+  const healthy = deduped.filter((c) => !isModelCoolingDown(c.model));
+  const cooling = deduped.filter((c) => isModelCoolingDown(c.model));
+  const candidates = healthy.length > 0 ? [...healthy, ...cooling] : deduped;
 
   return {
     requestedTier,
@@ -584,11 +648,33 @@ function stripCrossModelThoughtMetadata(payload) {
   };
 }
 
+function stripThinkingConfig(payload) {
+  if (!payload?.generationConfig?.thinkingConfig) return payload;
+  const nextGen = { ...payload.generationConfig };
+  delete nextGen.thinkingConfig;
+  return {
+    ...payload,
+    generationConfig: nextGen,
+  };
+}
+
+function stripGoogleSearchTool(payload) {
+  if (!Array.isArray(payload?.tools)) return payload;
+  const remaining = payload.tools.filter((t) => !(t && 'google_search' in t));
+  const next = { ...payload };
+  if (remaining.length > 0) {
+    next.tools = remaining;
+  } else {
+    delete next.tools;
+  }
+  return next;
+}
+
 async function callGeminiGenerateContent({
   endpoint,
   apiKey,
   payload,
-  timeoutMs = GEMINI_SAFETY_TIMEOUT_MS,
+  timeoutMs = GEMINI_PRIMARY_TIMEOUT_MS,
 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -640,19 +726,28 @@ async function callGeminiWithFallback({
 
   for (let idx = startIndex; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx];
+    const isLastCandidate = idx === candidates.length - 1;
+    const timeoutMs = isLastCandidate
+      ? GEMINI_FINAL_TIMEOUT_MS
+      : GEMINI_PRIMARY_TIMEOUT_MS;
     const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(candidate.model)}:generateContent`;
-    const thinkingConfig = thinkingConfigUnsupportedModels.has(candidate.model)
-      ? null
-      : buildThinkingConfigForCandidate(candidate);
+    const thinkingConfig =
+      thinkingConfigUnsupportedModels.has(candidate.model) ||
+      PERSISTENT_THINKING_UNSUPPORTED.has(candidate.model)
+        ? null
+        : buildThinkingConfigForCandidate(candidate);
 
     let usedThinkingConfig = Boolean(thinkingConfig);
-    let activePayload = attachThinkingConfig(payload, thinkingConfig);
+    let baseForCandidate = PERSISTENT_SEARCH_UNSUPPORTED.has(candidate.model)
+      ? stripGoogleSearchTool(payload)
+      : payload;
+    let activePayload = attachThinkingConfig(baseForCandidate, thinkingConfig);
 
     let result = await callGeminiGenerateContent({
       endpoint,
       apiKey,
       payload: activePayload,
-      timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
+      timeoutMs,
     });
 
     // Jika Gemini API menolak google_search tool dengan status 400, ulang model sama tanpa google_search
@@ -666,22 +761,22 @@ async function callGeminiWithFallback({
     ) {
       const apiMsg = result.data?.error?.message || '';
       if (!/api key/i.test(apiMsg)) {
+        PERSISTENT_SEARCH_UNSUPPORTED.add(candidate.model);
         console.error(
           `[gemini-edge] Model "${candidate.model}" menolak google_search (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang tanpa carian web.`
         );
-        const withoutSearch = { ...activePayload };
-        delete withoutSearch.tools;
-        activePayload = withoutSearch;
+        activePayload = stripGoogleSearchTool(activePayload);
         result = await callGeminiGenerateContent({
           endpoint,
           apiKey,
           payload: activePayload,
-          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
+          timeoutMs,
         });
       }
     }
 
     // Jika Gemini API menolak parameter thinkingConfig dengan status 400, ulang model sama tanpa thinkingConfig
+    // PENTING: buang thinkingConfig daripada activePayload (bukan reset ke payload asal yang mungkin masih ada google_search!)
     if (
       !result.timedOut &&
       !result.networkError &&
@@ -693,16 +788,17 @@ async function callGeminiWithFallback({
       const isApiKeyErr = /api key/i.test(apiMsg);
       if (!isApiKeyErr) {
         thinkingConfigUnsupportedModels.add(candidate.model);
+        PERSISTENT_THINKING_UNSUPPORTED.add(candidate.model);
         console.error(
           `[gemini-edge] Model "${candidate.model}" menolak thinkingConfig (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang panggilan yang sama tanpa thinkingConfig.`
         );
         usedThinkingConfig = false;
-        activePayload = payload;
+        activePayload = stripThinkingConfig(activePayload);
         result = await callGeminiGenerateContent({
           endpoint,
           apiKey,
           payload: activePayload,
-          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
+          timeoutMs,
         });
       }
     }
@@ -722,17 +818,38 @@ async function callGeminiWithFallback({
         console.error(
           `[gemini-edge] Model sandaran "${candidate.model}" memulangkan HTTP 400 pada sejarah silang-model (${apiMsg || 'tiada mesej'}). Mengulang tanpa metadata thought silang-model.`
         );
+        activePayload = stripCrossModelThoughtMetadata(activePayload);
         result = await callGeminiGenerateContent({
           endpoint,
           apiKey,
-          payload: stripCrossModelThoughtMetadata(activePayload),
-          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
+          payload: activePayload,
+          timeoutMs,
         });
       }
     }
 
+    // Pada model sandaran terakhir jika kena 429 sementara (rate limit RPM percuma), tunggu seketika & cuba 1 kali lagi
+    if (
+      isLastCandidate &&
+      !result.timedOut &&
+      !result.networkError &&
+      result.upstreamResponse &&
+      result.upstreamResponse.status === 429
+    ) {
+      await sleepMs(2200);
+      result = await callGeminiGenerateContent({
+        endpoint,
+        apiKey,
+        payload: activePayload,
+        timeoutMs,
+      });
+    }
+
     if (result.timedOut || result.networkError) {
       const reason = result.timedOut ? 'TIMEOUT' : 'NETWORK_ERROR';
+      if (result.timedOut) {
+        markModelCooldown(candidate.model, 504);
+      }
       console.error(
         `[gemini-edge] Model "${candidate.model}" (tier=${candidate.tier}) gagal [${reason}]: ${result.errorMessage}`
       );
@@ -761,6 +878,7 @@ async function callGeminiWithFallback({
     }
 
     if (result.upstreamResponse.ok) {
+      MODEL_COOLDOWN_UNTIL.delete(candidate.model);
       return {
         upstreamResponse: result.upstreamResponse,
         data: result.data,
@@ -773,6 +891,10 @@ async function callGeminiWithFallback({
     const status = result.upstreamResponse.status;
     const apiMessage = result.data?.error?.message || '';
     const isInvalidApiKey = status === 400 && /api key/i.test(apiMessage);
+
+    if (!isInvalidApiKey) {
+      markModelCooldown(candidate.model, status);
+    }
 
     console.error(
       `[gemini-edge] Model "${candidate.model}" (tier=${candidate.tier}) gagal [HTTP ${status}]: ${apiMessage || 'tiada mesej API'}`
@@ -1330,6 +1452,38 @@ async function handleGeminiRequest(request) {
 
   if (body?.mode === 'briefing') {
     return handleBriefingRequest(body);
+  }
+
+  if (body?.mode === 'health') {
+    const apiKeyPresent = Boolean(
+      getEnv('GEMINI_API_KEY') && !PLACEHOLDER_KEYS.has(getEnv('GEMINI_API_KEY'))
+    );
+    const bridgeActive = Boolean(getWorkspaceBridgeConfig());
+    const coolingModels = [];
+    for (const [model, info] of MODEL_COOLDOWN_UNTIL.entries()) {
+      if (Date.now() < info.until) {
+        coolingModels.push({
+          model,
+          reason: info.reason,
+          remainingSec: Math.ceil((info.until - Date.now()) / 1000),
+        });
+      }
+    }
+    return jsonResponse(
+      {
+        ok: true,
+        apiKeyConfigured: apiKeyPresent,
+        workspaceEnabled: bridgeActive,
+        models: {
+          pro: resolveModelForTier('pro', { allowGeneric: true }),
+          flash: resolveModelForTier('flash'),
+          lite: resolveModelForTier('lite'),
+        },
+        coolingModels,
+        serverTimeMy: getMalaysiaIsoNow(),
+      },
+      200
+    );
   }
 
   const apiKey = getEnv('GEMINI_API_KEY');

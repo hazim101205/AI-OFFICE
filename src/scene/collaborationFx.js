@@ -116,6 +116,7 @@ export function buildCollaborationFx() {
 
   let activeMode = null; // null | 'collab' | 'research'
   let activeCharacters = [];
+  let activeCharColors = new Map();
   let activeSpeakerId = null;
 
   function getThemeHex() {
@@ -129,6 +130,15 @@ export function buildCollaborationFx() {
   function setSession(mode, characterList = []) {
     activeMode = mode || null;
     activeCharacters = Array.isArray(characterList) ? characterList : [];
+    activeCharColors.clear();
+    for (const ch of activeCharacters) {
+      if (ch?.id) {
+        activeCharColors.set(
+          ch.id,
+          new THREE.Color(ch.config?.accentColor || '#38bdf8').getHex()
+        );
+      }
+    }
     const primary = getThemeHex();
     const secondary = getSecondaryHex();
     outerRingMat.color.setHex(primary);
@@ -226,7 +236,7 @@ export function buildCollaborationFx() {
 
         const isSpeaker = activeSpeakerId && ch.id === activeSpeakerId;
         slot.mat.color.setHex(
-          isSpeaker ? 0xffffff : new THREE.Color(ch.config.accentColor).getHex()
+          isSpeaker ? 0xffffff : activeCharColors.get(ch.id) ?? 0x38bdf8
         );
         slot.mat.opacity = isSpeaker
           ? 0.85
@@ -275,6 +285,20 @@ export function buildCollaborationFx() {
   }
 
   function dispose() {
+    outerRing.geometry.dispose();
+    outerRingMat.dispose();
+    innerRing.geometry.dispose();
+    innerRingMat.dispose();
+    floorDisc.geometry.dispose();
+    discMat.dispose();
+    coreCrystal.geometry.dispose();
+    coreMat.dispose();
+    orbitHalo.geometry.dispose();
+    orbitHaloMat.dispose();
+    for (const slot of linkLines) {
+      slot.geom.dispose();
+      slot.mat.dispose();
+    }
     orbGeo.dispose();
     trailGeo.dispose();
     for (const item of orbPool) {
@@ -283,6 +307,7 @@ export function buildCollaborationFx() {
       item.trailMat.dispose();
     }
     orbPool.length = 0;
+    activeCharColors.clear();
   }
 
   return {

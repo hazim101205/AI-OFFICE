@@ -4,8 +4,8 @@
  * serta penukar teks bersih untuk butang 'Salin Jawapan'.
  */
 
-function escapeHtml(str) {
-  return String(str)
+export function escapeHtml(str) {
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -110,6 +110,9 @@ function formatInline(rawText) {
   // 4. Format teks tebal, condong & garis potong
   text = applyBasicFormatting(text);
 
+  // 4b. Tukar tag <br> / <br/> yang selamat (sering dijana AI dalam jadual Markdown) kepada baris baharu sebenar
+  text = text.replace(/&lt;br\s*\/?&gt;/gi, '<br />');
+
   // 5. Pulihkan pautan & inline code
   text = text.replace(/\u0000LINK(\d+)\u0000/g, (_, i) => linkTokens[Number(i)] || '');
   text = text.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || '');
@@ -123,7 +126,11 @@ function isTableSeparatorLine(line) {
 
 function splitTableRow(line) {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
+  // Lindungi escaped pipe \| supaya tidak memecahkan sel jadual
+  return trimmed
+    .replace(/\\\|/g, '\u0000PIPE\u0000')
+    .split('|')
+    .map((cell) => cell.replace(/\u0000PIPE\u0000/g, '|').trim());
 }
 
 /**
@@ -146,8 +153,9 @@ export function renderMarkdownToHtml(markdown) {
       continue;
     }
 
-    // Blok kod (``` ... ```)
+    // Blok kod (```lang ... ```)
     if (trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim().replace(/[^a-zA-Z0-9._+-]/g, '').slice(0, 24);
       const codeLines = [];
       i += 1;
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -155,8 +163,9 @@ export function renderMarkdownToHtml(markdown) {
         i += 1;
       }
       if (i < lines.length) i += 1; // langkau penutup ```
+      const rawCode = codeLines.join('\n');
       html.push(
-        `<pre class="md-code-block"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`
+        `<div class="md-code-wrap"><div class="md-code-bar"><span class="md-code-lang">${escapeHtml(lang || 'kod')}</span><button type="button" class="md-code-copy-btn">Salin Kod</button></div><pre class="md-code-block"><code>${escapeHtml(rawCode)}</code></pre></div>`
       );
       continue;
     }
@@ -229,12 +238,20 @@ export function renderMarkdownToHtml(markdown) {
       continue;
     }
 
-    // Senarai tidak bernombor (*, -, •)
+    // Senarai tidak bernombor (*, -, •) termasuk kotak semak tugas (- [ ] / - [x])
     if (/^[-*•]\s+/.test(trimmed)) {
       const items = [];
       while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
         const itemText = lines[i].trim().replace(/^[-*•]\s+/, '');
-        items.push(`<li>${formatInline(itemText)}</li>`);
+        const checkMatch = itemText.match(/^\[([ xX])\]\s+(.+)$/);
+        if (checkMatch) {
+          const checked = checkMatch[1].toLowerCase() === 'x';
+          items.push(
+            `<li class="md-task-item ${checked ? 'is-checked' : ''}"><span class="md-task-box" aria-hidden="true">${checked ? '✓' : ''}</span><span>${formatInline(checkMatch[2])}</span></li>`
+          );
+        } else {
+          items.push(`<li>${formatInline(itemText)}</li>`);
+        }
         i += 1;
       }
       html.push(`<ul class="md-list">${items.join('')}</ul>`);
@@ -292,6 +309,7 @@ export function markdownToCleanText(markdown) {
 
   return String(markdown)
     .replace(/\r\n?/g, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
     .replace(/```[^\n]*\n([\s\S]*?)```/g, '$1')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
     .replace(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/gm, '$1')

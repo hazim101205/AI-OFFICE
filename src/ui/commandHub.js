@@ -1,6 +1,7 @@
 import {
   renderMarkdownToHtml,
   markdownToCleanText,
+  escapeHtml,
 } from './markdownRenderer.js';
 import { officeStore } from '../services/officeStore.js';
 
@@ -80,6 +81,28 @@ const TEAM_QUICK_PROMPTS = {
 
 function isSafeHttpUrl(url) {
   return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function downloadTextFile(filename, content, mimeType = 'text/markdown;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function slugifyFilename(text, fallback = 'laporan-ai-office') {
+  const clean = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const stamp = new Date().toISOString().slice(0, 10);
+  return `${clean || fallback}-${stamp}`;
 }
 
 async function copyTextToClipboard(text) {
@@ -220,6 +243,7 @@ export class CommandHub {
     onFinishResearchEarly,
     onRefreshBriefing,
     onSaveToDrive,
+    onRetryPrompt,
     onSelectChannel,
     onClose,
   }) {
@@ -230,6 +254,7 @@ export class CommandHub {
     this.onFinishResearchEarly = onFinishResearchEarly;
     this.onRefreshBriefing = onRefreshBriefing;
     this.onSaveToDrive = onSaveToDrive;
+    this.onRetryPrompt = onRetryPrompt;
     this.onSelectChannel = onSelectChannel;
     this.onClose = onClose;
 
@@ -267,6 +292,8 @@ export class CommandHub {
     this.modePills = Array.from(document.querySelectorAll('.mode-pill'));
     this.researchDepthWrapEl = document.getElementById('research-depth-wrap');
     this.researchDepthSelectEl = document.getElementById('research-depth-select');
+    this.researchWebToggleEl = document.getElementById('btn-research-web-toggle');
+    this.mentionMenuEl = document.getElementById('hub-mention-menu');
     this.teamSelectorBarEl = document.getElementById('team-selector-bar');
     this.teamSelectorChipsEl = document.getElementById('team-selector-chips');
     this.quickPromptsEl = document.getElementById('hub-quick-prompts');
@@ -291,6 +318,10 @@ export class CommandHub {
     this.briefingDriveGridEl = document.getElementById('briefing-drive-grid');
     this.briefingPrevCountEl = document.getElementById('briefing-prev-count');
     this.briefingPrevListEl = document.getElementById('briefing-prev-work-list');
+    this.briefingAnalyticsGridEl = document.getElementById('briefing-analytics-grid');
+    this.briefingStaffBarsEl = document.getElementById('briefing-staff-bars');
+    this.briefingSystemHealthEl = document.getElementById('briefing-system-health');
+    this.exportBackupBtn = document.getElementById('btn-export-backup');
 
     // Elemen Toast Taklimat & Pelancar
     this.toastEl = document.getElementById('login-briefing-toast');
@@ -301,9 +332,12 @@ export class CommandHub {
     this.briefingPillBadgeEl = document.getElementById('briefing-pill-badge');
 
     // Keadaan dalaman
+    const prefs = officeStore.getPreferences();
     this.activeChannel = 'all'; // 'all' | 'briefing' | staffId
     this.activeMode = 'auto'; // 'auto' | 'collab' | 'research'
+    this.researchWebSearch = prefs.researchWebSearch !== false;
     this.selectedTeamIds = new Set(); // kosong = Auto
+    this.unreadChannels = new Set();
     this.draftByChannel = new Map();
     this.modelOverrideByChannel = new Map();
     this.tabButtons = new Map();
@@ -311,11 +345,17 @@ export class CommandHub {
     this.isBusy = false;
     this.latestBriefing = null;
     this.latestBriefingNarrative = '';
+    this.latestHealth = null;
+    this._clearConfirmArmed = false;
+    this._clearConfirmTimer = null;
+    this._mentionState = null;
 
     this._initModelDropdown();
     this._buildChannelTabs();
     this._buildTeamSelectorChips();
     this._bindEvents();
+    this._syncResearchWebToggle();
+    this.setSize(prefs.hubSize || 'normal', false);
     this._syncHeaderAndControls();
   }
 
@@ -444,8 +484,8 @@ export class CommandHub {
             ? `<span class="hub-tab-icon" aria-hidden="true">${icon}</span>`
             : `<span class="hub-tab-dot" style="background:${dotColor}"></span>`
         }
-        <span class="hub-tab-label">${label}</span>
-        ${id === 'briefing' ? '<span class="hub-tab-badge" hidden>0</span>' : ''}
+        <span class="hub-tab-label">${escapeHtml(label)}</span>
+        ${id === 'briefing' ? '<span class="hub-tab-badge" hidden>0</span>' : '<span class="hub-tab-unread" hidden></span>'}
       `;
       btn.addEventListener('click', () => {
         this.switchChannel(id);
@@ -533,17 +573,97 @@ export class CommandHub {
 
     this.clearChatBtn.addEventListener('click', () => {
       if (this.activeChannel === 'briefing') return;
+      if (!this._clearConfirmArmed) {
+        this._clearConfirmArmed = true;
+        this.clearChatBtn.textContent = 'Pasti? Klik Lagi';
+        this.clearChatBtn.classList.add('is-confirming');
+        if (this._clearConfirmTimer) window.clearTimeout(this._clearConfirmTimer);
+        this._clearConfirmTimer = window.setTimeout(() => this._resetClearConfirm(), 3200);
+        return;
+      }
+      this._resetClearConfirm();
       officeStore.clearChannel(this.activeChannel);
       this.renderMessages();
+    });
+
+    if (this.researchWebToggleEl) {
+      this.researchWebToggleEl.addEventListener('click', () => {
+        this.researchWebSearch = !this.researchWebSearch;
+        officeStore.updatePreferences({ researchWebSearch: this.researchWebSearch });
+        this._syncResearchWebToggle();
+      });
+    }
+
+    if (this.exportBackupBtn) {
+      this.exportBackupBtn.addEventListener('click', () => {
+        const json = officeStore.exportBackupJson();
+        downloadTextFile(
+          `ai-office-backup-${new Date().toISOString().slice(0, 10)}.json`,
+          json,
+          'application/json;charset=utf-8'
+        );
+      });
+    }
+
+    // Delegated Salin Kod untuk semua blok kod Markdown
+    this.messageListEl.addEventListener('click', async (event) => {
+      const btn = event.target?.closest?.('.md-code-copy-btn');
+      if (!btn) return;
+      const codeEl = btn.closest('.md-code-wrap')?.querySelector('code');
+      if (!codeEl) return;
+      try {
+        await copyTextToClipboard(codeEl.textContent || '');
+        btn.textContent = '✓ Disalin!';
+        btn.classList.add('is-copied');
+      } catch {
+        btn.textContent = 'Gagal';
+      }
+      window.setTimeout(() => {
+        btn.textContent = 'Salin Kod';
+        btn.classList.remove('is-copied');
+      }, 1800);
     });
 
     this.inputEl.addEventListener('input', () => {
       this.draftByChannel.set(this.activeChannel, this.inputEl.value);
       this._autoResizeInput();
+      this._updateMentionAutocomplete();
       if (!this.errorEl.hidden) this.errorEl.hidden = true;
     });
 
+    this.inputEl.addEventListener('blur', () => {
+      window.setTimeout(() => this._hideMentionMenu(), 150);
+    });
+
     this.inputEl.addEventListener('keydown', (event) => {
+      if (this._mentionState && !this.mentionMenuEl?.hidden) {
+        const items = this._mentionState.items;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          this._mentionState.activeIdx = (this._mentionState.activeIdx + 1) % items.length;
+          this._renderMentionMenu();
+          return;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          this._mentionState.activeIdx =
+            (this._mentionState.activeIdx - 1 + items.length) % items.length;
+          this._renderMentionMenu();
+          return;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          event.preventDefault();
+          const chosen = items[this._mentionState.activeIdx];
+          if (chosen) this._applyMentionChoice(chosen);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          this._hideMentionMenu();
+          return;
+        }
+      }
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         this.formEl.requestSubmit();
@@ -562,6 +682,7 @@ export class CommandHub {
         return;
       }
 
+      this._hideMentionMenu();
       this.clearFormError();
       this.draftByChannel.set(this.activeChannel, '');
       this.inputEl.value = '';
@@ -577,6 +698,7 @@ export class CommandHub {
           mode: this.activeMode,
           selectedTeamIds: Array.from(this.selectedTeamIds),
           researchDepth: depth,
+          researchWebSearch: this.researchWebSearch,
           modelTierSelection: selection,
           modelTierEffective: effectiveTier,
         });
@@ -617,6 +739,148 @@ export class CommandHub {
     });
   }
 
+  _resetClearConfirm() {
+    this._clearConfirmArmed = false;
+    if (this._clearConfirmTimer) {
+      window.clearTimeout(this._clearConfirmTimer);
+      this._clearConfirmTimer = null;
+    }
+    if (this.clearChatBtn) {
+      this.clearChatBtn.textContent = 'Kosongkan';
+      this.clearChatBtn.classList.remove('is-confirming');
+    }
+  }
+
+  _syncResearchWebToggle() {
+    if (!this.researchWebToggleEl) return;
+    this.researchWebToggleEl.classList.toggle('is-active', this.researchWebSearch);
+    this.researchWebToggleEl.setAttribute('aria-pressed', String(this.researchWebSearch));
+    this.researchWebToggleEl.textContent = this.researchWebSearch
+      ? '🌐 Web: ON'
+      : '🌐 Web: OFF';
+  }
+
+  _updateMentionAutocomplete() {
+    if (!this.mentionMenuEl || !this.inputEl) return;
+    const val = this.inputEl.value;
+    const caret = this.inputEl.selectionStart ?? val.length;
+    const before = val.slice(0, caret);
+    const match = before.match(/(?:^|\s)@([a-zA-Z0-9_]*)$/);
+    if (!match) {
+      this._hideMentionMenu();
+      return;
+    }
+
+    const query = match[1].toLowerCase();
+    const startPos = caret - match[1].length - 1; // posisi '@'
+    const allOptions = [
+      {
+        handle: 'Semua',
+        label: 'Semua 5 Staf AI',
+        sub: 'Panggil seluruh pasukan',
+        color: '#38bdf8',
+      },
+      ...this.characters.map((ch) => ({
+        handle: ch.config.name,
+        label: ch.config.name,
+        sub: ch.config.role,
+        color: ch.config.accentColor,
+      })),
+    ];
+
+    const filtered = allOptions.filter(
+      (opt) =>
+        opt.handle.toLowerCase().includes(query) ||
+        opt.sub.toLowerCase().includes(query)
+    );
+
+    if (filtered.length === 0) {
+      this._hideMentionMenu();
+      return;
+    }
+
+    this._mentionState = {
+      startPos,
+      endPos: caret,
+      items: filtered,
+      activeIdx: 0,
+    };
+    this._renderMentionMenu();
+  }
+
+  _renderMentionMenu() {
+    if (!this.mentionMenuEl || !this._mentionState) return;
+    this.mentionMenuEl.innerHTML = '';
+    this._mentionState.items.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mention-item ${idx === this._mentionState.activeIdx ? 'is-active' : ''}`;
+      btn.innerHTML = `
+        <span class="chip-dot" style="background:${opt.color}"></span>
+        <span class="mention-handle">@${escapeHtml(opt.handle)}</span>
+        <span class="mention-sub">${escapeHtml(opt.sub)}</span>
+      `;
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        this._applyMentionChoice(opt);
+      });
+      this.mentionMenuEl.appendChild(btn);
+    });
+    this.mentionMenuEl.hidden = false;
+  }
+
+  _applyMentionChoice(opt) {
+    if (!this._mentionState || !this.inputEl) return;
+    const { startPos, endPos } = this._mentionState;
+    const val = this.inputEl.value;
+    const insert = `@${opt.handle} `;
+    const nextVal = val.slice(0, startPos) + insert + val.slice(endPos);
+    this.inputEl.value = nextVal;
+    const nextCaret = startPos + insert.length;
+    this.inputEl.setSelectionRange(nextCaret, nextCaret);
+    this.draftByChannel.set(this.activeChannel, nextVal);
+    this._autoResizeInput();
+    this._hideMentionMenu();
+    this.inputEl.focus();
+  }
+
+  _hideMentionMenu() {
+    this._mentionState = null;
+    if (this.mentionMenuEl) {
+      this.mentionMenuEl.hidden = true;
+      this.mentionMenuEl.innerHTML = '';
+    }
+  }
+
+  markChannelUnread(channelId) {
+    if (!channelId || channelId === 'briefing') return;
+    if (this.isOpen() && this.activeChannel === channelId) return;
+    this.unreadChannels.add(channelId);
+    this._syncUnreadDots();
+  }
+
+  _clearChannelUnread(channelId) {
+    if (this.unreadChannels.delete(channelId)) {
+      this._syncUnreadDots();
+    }
+  }
+
+  _syncUnreadDots() {
+    for (const [id, btn] of this.tabButtons.entries()) {
+      const dot = btn.querySelector('.hub-tab-unread');
+      if (dot) {
+        dot.hidden = !this.unreadChannels.has(id);
+      }
+    }
+  }
+
+  setSystemHealth(health) {
+    this.latestHealth = health || null;
+    if (this.activeChannel === 'briefing') {
+      this.renderAnalyticsAndHealth();
+    }
+  }
+
   _autoResizeInput() {
     if (!this.inputEl) return;
     this.inputEl.style.height = 'auto';
@@ -624,13 +888,16 @@ export class CommandHub {
     this.inputEl.style.height = `${nextH}px`;
   }
 
-  setSize(size) {
+  setSize(size, persist = true) {
     const valid = size === 'wide' || size === 'focus' ? size : 'normal';
     this.hubEl.dataset.size = valid;
     this.appEl.dataset.hubSize = valid;
     this.sizeButtons.forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.size === valid);
     });
+    if (persist) {
+      officeStore.updatePreferences({ hubSize: valid });
+    }
   }
 
   setInteractionMode(mode) {
@@ -661,6 +928,8 @@ export class CommandHub {
     this.appEl.classList.add('sidebar-open');
     this.appEl.dataset.hubSize = this.hubEl.dataset.size || 'normal';
     this.hideBriefingToast();
+    this._clearChannelUnread(this.activeChannel);
+    this._resetClearConfirm();
 
     this._syncHeaderAndControls();
     if (this.activeChannel === 'briefing') {
@@ -686,6 +955,9 @@ export class CommandHub {
 
   switchChannel(channelId) {
     this.activeChannel = channelId;
+    this._clearChannelUnread(channelId);
+    this._resetClearConfirm();
+    this._hideMentionMenu();
     this.clearFormError();
     this._syncHeaderAndControls();
 
@@ -934,10 +1206,23 @@ export class CommandHub {
       return;
     }
 
-    messages.forEach((msg) => {
-      this.messageListEl.appendChild(this._buildMessageElement(msg));
+    messages.forEach((msg, idx) => {
+      const prevUserPrompt = this._findPrecedingUserPrompt(messages, idx);
+      this.messageListEl.appendChild(this._buildMessageElement(msg, prevUserPrompt));
     });
     this._scrollChatToBottom();
+  }
+
+  _findPrecedingUserPrompt(messages, idx) {
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      if (messages[i]?.senderType === 'user' && messages[i]?.text) {
+        return {
+          prompt: messages[i].text,
+          mode: messages[i].mode || 'auto',
+        };
+      }
+    }
+    return null;
   }
 
   _scrollChatToBottom() {
@@ -946,7 +1231,7 @@ export class CommandHub {
     });
   }
 
-  _buildMessageElement(msg) {
+  _buildMessageElement(msg, prevUserPrompt = null) {
     if (msg.senderType === 'user') {
       const row = document.createElement('div');
       row.className = 'chat-row is-user';
@@ -1035,7 +1320,7 @@ export class CommandHub {
       msg.participants.forEach((p) => {
         const chip = document.createElement('span');
         chip.className = 'mini-participant-chip';
-        chip.innerHTML = `<span class="chip-dot" style="background:${p.accentColor || '#38bdf8'}"></span>${p.name}`;
+        chip.innerHTML = `<span class="chip-dot" style="background:${p.accentColor || '#38bdf8'}"></span>${escapeHtml(p.name || '')}`;
         pRow.appendChild(chip);
       });
       nameBlock.appendChild(pRow);
@@ -1083,10 +1368,10 @@ export class CommandHub {
           <div class="exchange-item-head">
             <span class="exchange-speaker">
               <span class="chip-dot" style="background:${ex.fromColor || '#38bdf8'}"></span>
-              <strong>${ex.fromName}</strong>
-              <span class="exchange-arrow">→ ${ex.toName}</span>
+              <strong>${escapeHtml(ex.fromName || '')}</strong>
+              <span class="exchange-arrow">→ ${escapeHtml(ex.toName || '')}</span>
             </span>
-            <span class="exchange-stage-tag">${ex.stageLabel || ''}</span>
+            <span class="exchange-stage-tag">${escapeHtml(ex.stageLabel || '')}</span>
           </div>
           <div class="exchange-item-body reply-message">${renderMarkdownToHtml(ex.text || '')}</div>
         `;
@@ -1121,6 +1406,25 @@ export class CommandHub {
       row.appendChild(buildSourcesElement(msg.groundingSources));
     }
 
+    if (msg.isError && prevUserPrompt && this.onRetryPrompt) {
+      const actions = document.createElement('div');
+      actions.className = 'reply-actions';
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'copy-reply-btn retry-reply-btn';
+      retryBtn.textContent = '↻ Cuba Semula (Pantas)';
+      retryBtn.addEventListener('click', () => {
+        this.onRetryPrompt({
+          channelId: this.activeChannel,
+          prompt: prevUserPrompt.prompt,
+          mode: prevUserPrompt.mode,
+          preferLite: true,
+        });
+      });
+      actions.appendChild(retryBtn);
+      row.appendChild(actions);
+    }
+
     if (!msg.isError && !msg.cancelled && msg.text) {
       const actions = document.createElement('div');
       actions.className = 'reply-actions';
@@ -1137,6 +1441,39 @@ export class CommandHub {
           this.onSaveToDrive(msg);
         });
         actions.appendChild(saveBtn);
+      }
+
+      const downloadBtn = document.createElement('button');
+      downloadBtn.type = 'button';
+      downloadBtn.className = 'copy-reply-btn download-md-btn';
+      downloadBtn.textContent = '⬇ .md';
+      downloadBtn.title = 'Muat turun laporan penuh dalam format Markdown (.md)';
+      downloadBtn.addEventListener('click', () => {
+        const header = [
+          `# ${msg.kind === 'research' ? 'Laporan Deep Research AI-OFFICE' : msg.kind === 'collab' ? 'Pelan Kolaborasi AI-OFFICE' : `Jawapan ${msg.staffName || 'AI-OFFICE'}`}`,
+          `> Dijana pada: ${formatDateTimeMy(msg.createdAt)}${msg.modelUsed ? ` · Model: ${msg.modelUsed}` : ''}`,
+          '',
+          msg.text,
+        ].join('\n');
+        const fname = `${slugifyFilename(prevUserPrompt?.prompt || msg.staffName)}.md`;
+        downloadTextFile(fname, header);
+      });
+      actions.appendChild(downloadBtn);
+
+      if (prevUserPrompt && this.onRetryPrompt) {
+        const regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.className = 'copy-reply-btn';
+        regenBtn.textContent = '↻ Jana Semula';
+        regenBtn.addEventListener('click', () => {
+          this.onRetryPrompt({
+            channelId: this.activeChannel,
+            prompt: prevUserPrompt.prompt,
+            mode: prevUserPrompt.mode,
+            preferLite: false,
+          });
+        });
+        actions.appendChild(regenBtn);
       }
 
       const copyBtn = document.createElement('button');
@@ -1204,9 +1541,10 @@ export class CommandHub {
       if (!ch) return;
       const badge = document.createElement('span');
       badge.className = `theater-staff-badge ${activeSpeakerId === id ? 'is-speaking' : ''}`;
+      badge.dataset.staffId = id;
       badge.innerHTML = `
         <span class="chip-dot" style="background:${ch.config.accentColor}"></span>
-        <span>${ch.config.name}</span>
+        <span>${escapeHtml(ch.config.name)}</span>
       `;
       this.theaterParticipantsEl.appendChild(badge);
     });
@@ -1230,11 +1568,9 @@ export class CommandHub {
     if (Array.isArray(participantIds)) {
       this.updateTheaterParticipants(participantIds, activeSpeakerId);
     } else if (activeSpeakerId !== undefined) {
-      // Kemas kini highlight penutur semasa
+      // Kemas kini highlight penutur semasa berdasarkan dataset.staffId (tepat & kalis whitespace)
       Array.from(this.theaterParticipantsEl.children).forEach((el) => {
-        const name = el.textContent?.trim();
-        const ch = this.charactersById.get(activeSpeakerId);
-        el.classList.toggle('is-speaking', Boolean(ch && name === ch.config.name));
+        el.classList.toggle('is-speaking', Boolean(activeSpeakerId && el.dataset.staffId === activeSpeakerId));
       });
     }
   }
@@ -1251,11 +1587,11 @@ export class CommandHub {
     item.innerHTML = `
       <div class="theater-ex-head">
         <span class="chip-dot" style="background:${exchange.fromColor || '#38bdf8'}"></span>
-        <strong>${exchange.fromName}</strong>
-        <span class="exchange-arrow">→ ${exchange.toName}</span>
-        <span class="theater-ex-stage">${exchange.stageLabel || ''}</span>
+        <strong>${escapeHtml(exchange.fromName || '')}</strong>
+        <span class="exchange-arrow">→ ${escapeHtml(exchange.toName || '')}</span>
+        <span class="theater-ex-stage">${escapeHtml(exchange.stageLabel || '')}</span>
       </div>
-      <p class="theater-ex-snippet">${exchange.bubbleSnippet || ''}</p>
+      <p class="theater-ex-snippet">${escapeHtml(exchange.bubbleSnippet || '')}</p>
     `;
     this.theaterExchangeFeedEl.appendChild(item);
     this.theaterExchangeFeedEl.scrollTop = this.theaterExchangeFeedEl.scrollHeight;
@@ -1417,8 +1753,8 @@ export class CommandHub {
         const title = ev.title || ev.summary || 'Acara Kalendar';
         const startText = formatDateTimeMy(ev.start || ev.startIso || ev.date || '');
         item.innerHTML = `
-          <div class="briefing-item-title">${title}</div>
-          <div class="briefing-item-sub">${startText}${ev.location ? ` · ${ev.location}` : ''}</div>
+          <div class="briefing-item-title">${escapeHtml(title)}</div>
+          <div class="briefing-item-sub">${escapeHtml(startText)}${ev.location ? ` · ${escapeHtml(ev.location)}` : ''}</div>
         `;
         this.briefingCalListEl.appendChild(item);
       });
@@ -1441,8 +1777,8 @@ export class CommandHub {
         const title = tk.title || tk.name || 'Tugasan';
         const due = tk.due ? `Tarikh akhir: ${formatDateTimeMy(tk.due)}` : 'Tiada tarikh akhir';
         item.innerHTML = `
-          <div class="briefing-item-title">${title}</div>
-          <div class="briefing-item-sub">${due}</div>
+          <div class="briefing-item-title">${escapeHtml(title)}</div>
+          <div class="briefing-item-sub">${escapeHtml(due)}</div>
         `;
         this.briefingTasksListEl.appendChild(item);
       });
@@ -1492,7 +1828,12 @@ export class CommandHub {
           const fname = f.name || f.title || 'Fail';
           const furl = f.url || f.webViewLink || f.link || '';
           if (isSafeHttpUrl(furl)) {
-            li.innerHTML = `<a href="${furl}" target="_blank" rel="noopener noreferrer">📄 ${fname}</a>`;
+            const a = document.createElement('a');
+            a.href = furl.trim();
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = `📄 ${fname}`;
+            li.appendChild(a);
           } else {
             li.textContent = `📄 ${fname}`;
           }
@@ -1545,15 +1886,26 @@ export class CommandHub {
 
         card.innerHTML = `
           <div class="prev-work-head">
-            <span class="prev-work-mode">${modeText} · ${task.staffNames?.join(', ') || 'Pasukan AI'}</span>
-            <span class="prev-work-time">${formatDateTimeMy(task.createdAt)}</span>
+            <span class="prev-work-mode">${escapeHtml(modeText)} · ${escapeHtml(task.staffNames?.join(', ') || 'Pasukan AI')}</span>
+            <span class="prev-work-time">${escapeHtml(formatDateTimeMy(task.createdAt))}</span>
           </div>
-          <div class="prev-work-title">${task.title}</div>
-          <p class="prev-work-summary">${task.summary || ''}</p>
+          <div class="prev-work-title">${escapeHtml(task.title || '')}</div>
+          <p class="prev-work-summary">${escapeHtml(task.summary || '')}</p>
         `;
 
         const foot = document.createElement('div');
         foot.className = 'prev-work-actions';
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'prev-btn danger';
+        deleteBtn.textContent = 'Hapus';
+        deleteBtn.title = 'Padam rekod kerja ini';
+        deleteBtn.addEventListener('click', () => {
+          officeStore.removeTaskLog(task.id);
+          this.renderBriefingPanel();
+          this.setBriefingData(this.latestBriefing);
+        });
 
         const followBtn = document.createElement('button');
         followBtn.type = 'button';
@@ -1574,14 +1926,91 @@ export class CommandHub {
           const targetChannel = task.channelId || 'all';
           this.switchChannel(targetChannel);
           this.inputEl.value = `Sambung kerja sebelum ini mengenai: "${task.prompt}" — berikan kemas kini & langkah seterusnya.`;
+          this.draftByChannel.set(targetChannel, this.inputEl.value);
           this._autoResizeInput();
           this.inputEl.focus();
         });
 
-        foot.append(followBtn, resumeBtn);
+        foot.append(deleteBtn, followBtn, resumeBtn);
         card.appendChild(foot);
         this.briefingPrevListEl.appendChild(card);
       });
+    }
+
+    // 5. Analitik Pasukan & Status Kesihatan Sistem AI
+    this.renderAnalyticsAndHealth();
+  }
+
+  renderAnalyticsAndHealth() {
+    if (!this.briefingAnalyticsGridEl || !this.briefingStaffBarsEl) return;
+    const stats = officeStore.getAnalytics();
+
+    this.briefingAnalyticsGridEl.innerHTML = `
+      <div class="kpi-tile">
+        <span class="kpi-value">${stats.totalTasks}</span>
+        <span class="kpi-label">Jumlah Tugas</span>
+      </div>
+      <div class="kpi-tile">
+        <span class="kpi-value">${stats.collabCount}</span>
+        <span class="kpi-label">Kolaborasi</span>
+      </div>
+      <div class="kpi-tile">
+        <span class="kpi-value">${stats.researchCount}</span>
+        <span class="kpi-label">Deep Research</span>
+      </div>
+      <div class="kpi-tile">
+        <span class="kpi-value">${stats.workspaceActions}</span>
+        <span class="kpi-label">Tindakan Drive/Cal</span>
+      </div>
+    `;
+
+    const maxCount = Math.max(
+      1,
+      ...this.characters.map((ch) => stats.byStaff[ch.id] || 0)
+    );
+    this.briefingStaffBarsEl.innerHTML = '';
+    this.characters.forEach((ch) => {
+      const count = stats.byStaff[ch.id] || 0;
+      const pct = Math.round((count / maxCount) * 100);
+      const row = document.createElement('div');
+      row.className = 'staff-bar-row';
+      row.innerHTML = `
+        <span class="staff-bar-name">
+          <span class="chip-dot" style="background:${ch.config.accentColor}"></span>
+          ${escapeHtml(ch.config.name)}
+        </span>
+        <div class="staff-bar-track">
+          <div class="staff-bar-fill" style="width:${count > 0 ? Math.max(8, pct) : 0}%;background:${ch.config.accentColor}"></div>
+        </div>
+        <span class="staff-bar-count">${count}</span>
+      `;
+      this.briefingStaffBarsEl.appendChild(row);
+    });
+
+    if (this.briefingSystemHealthEl) {
+      const h = this.latestHealth;
+      if (!h) {
+        this.briefingSystemHealthEl.innerHTML =
+          '<span class="health-chip">⏳ Menyemak status enjin AI...</span>';
+      } else {
+        const coolingCount = Array.isArray(h.coolingModels) ? h.coolingModels.length : 0;
+        this.briefingSystemHealthEl.innerHTML = `
+          <span class="health-chip ${h.apiKeyConfigured ? 'is-ok' : 'is-warn'}">
+            ${h.apiKeyConfigured ? '● Gemini API Sedia' : '● Kunci API Belum Ditetapkan'}
+          </span>
+          <span class="health-chip ${h.workspaceEnabled ? 'is-ok' : 'is-muted'}">
+            ${h.workspaceEnabled ? '● Google Workspace Aktif' : '○ Workspace Mod Lokal'}
+          </span>
+          <span class="health-chip is-info">
+            ⚡ Lite: ${escapeHtml(h.models?.lite || 'gemini-3.5-flash-lite')}
+          </span>
+          ${
+            coolingCount > 0
+              ? `<span class="health-chip is-warn">↻ ${coolingCount} model dalam cooldown automatik</span>`
+              : '<span class="health-chip is-ok">✓ Sandaran Auto Sedia</span>'
+          }
+        `;
+      }
     }
   }
 }

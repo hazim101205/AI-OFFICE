@@ -111,6 +111,79 @@ const STAFF_KEYWORDS = {
 const COLLAB_TRIGGER_REGEX =
   /\b(bekerjasama|kolaborasi|bincang|berbincang|gabung|bersama|pasukan|semua staf|semua ai|semua orang|team|mesyuarat|huddle|rancang lengkap|pelan menyeluruh|end[- ]to[- ]end|dari awal sampai akhir)\b/i;
 
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Operasi dibatalkan.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Operasi dibatalkan.'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(err, signal) {
+  return (
+    Boolean(signal?.aborted) ||
+    err?.code === 'ABORTED' ||
+    err?.name === 'AbortError' ||
+    /dibatalkan/i.test(err?.message || '')
+  );
+}
+
+/**
+ * Menjalankan panggilan AI yang tahan ralat 429/sementara:
+ * jika gagal, tunggu seketika & cuba semula dengan tier 'lite' (dan tanpa carian web jika perlu).
+ */
+async function resilientStaffCall(params, { signal, onRetry } = {}) {
+  try {
+    return await generateStaffReply({ ...params, signal });
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    const isRateLimit = err?.status === 429 || /429|had kadar|quota/i.test(err?.message || '');
+    if (typeof onRetry === 'function') {
+      onRetry({ err, isRateLimit });
+    }
+    await sleepAbortable(isRateLimit ? 2800 : 1400, signal);
+    return generateStaffReply({
+      ...params,
+      modelTier: 'lite',
+      enableWebSearch: false,
+      signal,
+    });
+  }
+}
+
+function buildLocalFallbackReport(topic, boardNotes, uniqueSources, reasonNote = '') {
+  const sections = [
+    `## Ringkasan Dapatan Deep Research: ${topic}`,
+    reasonNote
+      ? `> **Nota Sistem:** ${reasonNote} Laporan di bawah disusun terus daripada semua ${boardNotes.length} pusingan penemuan pasukan AI yang berjaya dikumpul.`
+      : `> Laporan ini menghimpunkan hasil daripada **${boardNotes.length} pusingan** pertukaran maklumat pasukan AI-OFFICE.`,
+  ];
+
+  boardNotes.forEach((n) => {
+    sections.push(`### Pusingan ${n.round} · ${n.staffName} (${n.roleTitle})\n\n${n.text}`);
+  });
+
+  if (uniqueSources.length > 0) {
+    sections.push(
+      `## Rujukan & Sumber Web\n\n${uniqueSources
+        .map((s, idx) => `${idx + 1}. [${s.title}](${s.url})`)
+        .join('\n')}`
+    );
+  }
+
+  return sections.join('\n\n---\n\n');
+}
+
 function extractBubbleSnippet(text, maxLen = 78) {
   if (!text) return 'Sedang berkongsi dapatan...';
   const cleaned = String(text)
@@ -483,15 +556,47 @@ Arahan tindak balas:
 3. Jika ada rakan yang sudah berkongsi di atas, sahut atau sambung idea mereka secara langsung (sebut nama mereka).
 4. Kekalkan jawapan padat dan berstruktur (maksimum ~220 patah perkataan) supaya mudah dibincangkan pada pusingan seterusnya.`;
 
-    const res = await generateStaffReply({
-      prompt: turnPrompt,
-      systemPrompt: staff.systemPrompt,
-      roomKey: staff.roomKey,
-      staffName: staff.name,
-      modelTier: resolveTierFor(staff),
-      temperature: staff.temperature,
-      signal,
-    });
+    if (i > 0) {
+      await sleepAbortable(850, signal);
+    }
+
+    let res;
+    try {
+      res = await resilientStaffCall(
+        {
+          prompt: turnPrompt,
+          systemPrompt: staff.systemPrompt,
+          roomKey: staff.roomKey,
+          staffName: staff.name,
+          modelTier: resolveTierFor(staff),
+          temperature: staff.temperature,
+        },
+        {
+          signal,
+          onRetry: () => {
+            emit({
+              type: 'step_start',
+              stage: 'Pusingan 1 · Cuba Semula (Lite)',
+              stepIndex: i + 1,
+              speakerId: staff.id,
+              targetId: nextStaff.id,
+              statusText: `Had kadar sementara dikesan — ${staff.name} menyambung dengan mod Pantas (Lite)...`,
+            });
+          },
+        }
+      );
+    } catch (err) {
+      if (isAbortError(err, signal)) throw err;
+      if (round1Notes.length === 0 && i === participants.length - 1) throw err;
+      res = {
+        text: `*(Nota: ${staff.name} menghadapi had kadar API sementara pada pusingan ini dan menyerahkan kesinambungan kepada rakan pasukan.)*`,
+        modelUsed: lastModelUsed || 'fallback',
+        modelTierUsed: 'lite',
+        fallbackUsed: true,
+        actionsExecuted: [],
+        groundingSources: [],
+      };
+    }
 
     lastModelUsed = res.modelUsed || res.model || lastModelUsed;
     lastTierUsed = res.modelTierUsed || lastTierUsed;
@@ -566,16 +671,26 @@ Tugas anda sekarang sebagai ${staff.name} (${staff.role}):
 2. Kenal pasti sebarang konflik jadual, jurang maklumat, atau peluang sinergi antara bahagian anda dan bahagian mereka.
 3. Berikan penambahbaikan atau keputusan penyelarasan yang tajam dan praktikal (maksimum ~160 patah perkataan).`;
 
-    const res = await generateStaffReply({
-      prompt: reviewPrompt,
-      systemPrompt: staff.systemPrompt,
-      roomKey: staff.roomKey,
-      staffName: staff.name,
-      modelTier: resolveTierFor(staff),
-      temperature: Math.min(0.65, (staff.temperature || 0.5) + 0.1),
-      disableWorkspaceTools: true,
-      signal,
-    });
+    await sleepAbortable(850, signal);
+
+    let res;
+    try {
+      res = await resilientStaffCall(
+        {
+          prompt: reviewPrompt,
+          systemPrompt: staff.systemPrompt,
+          roomKey: staff.roomKey,
+          staffName: staff.name,
+          modelTier: resolveTierFor(staff),
+          temperature: Math.min(0.65, (staff.temperature || 0.5) + 0.1),
+          disableWorkspaceTools: true,
+        },
+        { signal }
+      );
+    } catch (err) {
+      if (isAbortError(err, signal)) throw err;
+      continue;
+    }
 
     lastModelUsed = res.modelUsed || res.model || lastModelUsed;
     lastTierUsed = res.modelTierUsed || lastTierUsed;
@@ -639,15 +754,38 @@ Arahan rumusan akhir:
 4. Kekalkan semua pautan URL sah yang telah ditemui/dicipta pada pusingan awal.
 5. Balas dalam Bahasa Melayu yang profesional, mesra, dan berimpak tinggi.`;
 
-  const finalRes = await generateStaffReply({
-    prompt: synthesisPrompt,
-    systemPrompt: leadCfg.systemPrompt,
-    roomKey: leadCfg.roomKey,
-    staffName: leadCfg.name,
-    modelTier: resolveTierFor(leadCfg),
-    temperature: 0.4,
-    signal,
-  });
+  await sleepAbortable(850, signal);
+
+  let finalRes;
+  try {
+    finalRes = await resilientStaffCall(
+      {
+        prompt: synthesisPrompt,
+        systemPrompt: leadCfg.systemPrompt,
+        roomKey: leadCfg.roomKey,
+        staffName: leadCfg.name,
+        modelTier: resolveTierFor(leadCfg),
+        temperature: 0.4,
+      },
+      { signal }
+    );
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    finalRes = {
+      text: [
+        `## Rumusan Kolaborasi Pasukan (${teamRosterLine})`,
+        `> **Nota:** Had kadar API dicapai semasa rumusan akhir. Berikut ialah himpunan lengkap dapatan pasukan:`,
+        ...exchanges.map(
+          (ex) => `### ${ex.fromName} (${ex.stageLabel})\n\n${ex.text}`
+        ),
+      ].join('\n\n'),
+      modelUsed: lastModelUsed || 'lite',
+      modelTierUsed: lastTierUsed || 'lite',
+      fallbackUsed: true,
+      actionsExecuted: [],
+      groundingSources: [],
+    };
+  }
 
   if (Array.isArray(finalRes.actionsExecuted)) {
     allActionsExecuted.push(...finalRes.actionsExecuted);
@@ -776,6 +914,7 @@ export async function runDeepResearch({
   staffConfigs,
   depth = 6, // 4 | 6 | 8
   modelTier = 'auto', // 'auto' | 'pro' | 'flash' | 'lite'
+  enableWebSearch = true,
   signal,
   shouldFinishEarly = () => false,
   onEvent,
@@ -795,7 +934,7 @@ export async function runDeepResearch({
     if (modelTier === 'pro' || modelTier === 'flash' || modelTier === 'lite') {
       return modelTier;
     }
-    // Auto: gunakan flash/lite secara pintar supaya boleh bertahan banyak pusingan dengan stabil
+    // Auto: gunakan flash/lite secara pintar supaya boleh bertahan banyak pusingan pada pelan percuma
     return staffCfg?.defaultModelTier === 'pro' ? 'flash' : staffCfg?.defaultModelTier || 'flash';
   };
 
@@ -813,12 +952,20 @@ export async function runDeepResearch({
   let lastTierUsed = 'flash';
   let anyFallback = false;
   let stoppedEarly = false;
+  let webSearchAllowed = Boolean(enableWebSearch);
+  let adaptiveTier = null; // Jika kena 429 berulang, turun automatik ke 'lite' untuk baki pusingan
+  let earlyStopReason = '';
 
   for (let i = 0; i < stages.length; i += 1) {
     if (signal?.aborted) throw new Error('Penyelidikan dibatalkan.');
     if (i >= 2 && shouldFinishEarly()) {
       stoppedEarly = true;
       break;
+    }
+
+    // Jeda pintar antara pusingan bagi mengelakkan had RPM pelan percuma (429)
+    if (i > 0) {
+      await sleepAbortable(1350, signal);
     }
 
     const stage = stages[i];
@@ -871,17 +1018,52 @@ Peraturan Kualiti Wajib (Sangat Penting):
 - Akhiri dengan 1 bahagian ringkas "**Nota Serahan kepada ${nextStaff.name}:**" menyatakan 1–2 soalan tajam atau petunjuk untuk disiasat pada pusingan seterusnya.
 - Tulis dalam Bahasa Melayu yang tajam, padat & menarik (sekitar 220–320 patah perkataan).`;
 
-    const res = await generateStaffReply({
-      prompt: roundPrompt,
-      systemPrompt: `${staff.systemPrompt}\n\n[Arahan Mod Deep Research]\nAnda kini sedang menyertai sesi penyelidikan mendalam jangka panjang secara bergilir bersama rakan AI-OFFICE. Fokus 100% kepada ketajaman pemikiran, fakta menarik, hujah luar jangka, dan kesinambungan pertukaran maklumat dengan pasukan.`,
-      roomKey: staff.roomKey,
-      staffName: staff.name,
-      modelTier: resolveResearchTier(staff),
-      temperature: stage.temp,
-      enableWebSearch: stage.useWebSearch,
-      disableWorkspaceTools: true,
-      signal,
-    });
+    let res;
+    try {
+      res = await resilientStaffCall(
+        {
+          prompt: roundPrompt,
+          systemPrompt: `${staff.systemPrompt}\n\n[Arahan Mod Deep Research]\nAnda kini sedang menyertai sesi penyelidikan mendalam jangka panjang secara bergilir bersama rakan AI-OFFICE. Fokus 100% kepada ketajaman pemikiran, fakta menarik, hujah luar jangka, dan kesinambungan pertukaran maklumat dengan pasukan.`,
+          roomKey: staff.roomKey,
+          staffName: staff.name,
+          modelTier: adaptiveTier || resolveResearchTier(staff),
+          temperature: stage.temp,
+          enableWebSearch: webSearchAllowed && stage.useWebSearch,
+          disableWorkspaceTools: true,
+        },
+        {
+          signal,
+          onRetry: ({ isRateLimit }) => {
+            anyFallback = true;
+            if (isRateLimit) {
+              adaptiveTier = 'lite';
+              webSearchAllowed = false;
+            }
+            emit({
+              type: 'research_round_start',
+              round: i + 1,
+              totalRounds,
+              phaseLabel: `${stage.phaseLabel} (Sandaran Lite)`,
+              roleTitle: stage.roleTitle,
+              speakerId: staff.id,
+              speakerName: staff.name,
+              targetId: nextStaff.id,
+              targetName: nextStaff.name,
+            });
+          },
+        }
+      );
+    } catch (err) {
+      if (isAbortError(err, signal)) throw err;
+      // Jika sudah ada sekurang-kurangnya 2 pusingan berjaya, teruskan ke penyusunan laporan supaya kajian tidak hilang!
+      if (boardNotes.length >= 2) {
+        stoppedEarly = true;
+        anyFallback = true;
+        earlyStopReason = `Pusingan ${i + 1} dihentikan awal kerana had kadar API (${err?.status || 'sementara'}), jadi laporan terus dirumuskan daripada ${boardNotes.length} pusingan yang telah siap.`;
+        break;
+      }
+      throw err;
+    }
 
     lastModelUsed = res.modelUsed || res.model || lastModelUsed;
     lastTierUsed = res.modelTierUsed || lastTierUsed;
@@ -927,6 +1109,8 @@ Peraturan Kualiti Wajib (Sangat Penting):
   // --- FASA AKHIR: Laporan Penyelidikan Komprehensif ---
   if (signal?.aborted) throw new Error('Penyelidikan dibatalkan.');
 
+  await sleepAbortable(1100, signal);
+
   const leadResearcher = configById.get('aina') || staffConfigs[0];
   emit({
     type: 'research_compiling',
@@ -961,7 +1145,7 @@ ${fullBoard}${sourcesBlock}
 
 Tugas anda (${leadResearcher.name}) ialah menyusun **Laporan Deep Research Muktamad** yang sangat bernilai, menarik dibaca, dan benar-benar mendalam dalam Bahasa Melayu.
 
-Struktur wajib laporan (gunakan Markdown yang kemas):
+Struktur wajib laporan (gunakan Markdown yang kemas; elakkan tag HTML mentah):
 1. **## Ringkasan Eksekutif** — Intipati paling tajam dalam 3–4 ayat padat.
 2. **## Penemuan Paling Menarik & Luar Jangka (Counter-Intuitive Insights)** — 4 hingga 5 dapatan paling mengejutkan/bernilai hasil pertukaran idea pasukan (elakkan perkara klise!).
 3. **## Analisis Mendalam Mengikut Dimensi** — Huraian terperinci merangkumi mekanisme, punca, dan corak tersembunyi.
@@ -972,24 +1156,50 @@ ${uniqueSources.length > 0 ? '7. **## Rujukan & Sumber Web** — Senaraikan paut
 
 Pastikan laporan ini kaya dengan isi, tajam, tersusun, dan jauh lebih mendalam daripada jawapan AI biasa.`;
 
-  const finalRes = await generateStaffReply({
-    prompt: compilePrompt,
-    systemPrompt: leadResearcher.systemPrompt,
-    roomKey: leadResearcher.roomKey,
-    staffName: leadResearcher.name,
-    modelTier:
-      modelTier === 'lite'
-        ? 'lite'
-        : modelTier === 'pro'
-          ? 'pro'
-          : 'flash',
-    temperature: 0.45,
-    disableWorkspaceTools: true,
-    signal,
-  });
+  let finalRes;
+  try {
+    finalRes = await resilientStaffCall(
+      {
+        prompt: compilePrompt,
+        systemPrompt: leadResearcher.systemPrompt,
+        roomKey: leadResearcher.roomKey,
+        staffName: leadResearcher.name,
+        modelTier:
+          adaptiveTier ||
+          (modelTier === 'lite'
+            ? 'lite'
+            : modelTier === 'pro'
+              ? 'pro'
+              : 'flash'),
+        temperature: 0.45,
+        disableWorkspaceTools: true,
+      },
+      { signal }
+    );
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    anyFallback = true;
+    finalRes = {
+      text: buildLocalFallbackReport(
+        topic,
+        boardNotes,
+        uniqueSources,
+        earlyStopReason ||
+          'Had kadar API dicapai semasa fasa rumusan akhir.'
+      ),
+      modelUsed: lastModelUsed || 'lite',
+      modelTierUsed: 'lite',
+      fallbackUsed: true,
+      devWorkspaceNotice: '',
+    };
+  }
+
+  const finalText = earlyStopReason
+    ? `> ℹ ${earlyStopReason}\n\n${finalRes.text}`
+    : finalRes.text;
 
   return {
-    text: finalRes.text,
+    text: finalText,
     topic,
     completedRounds: exchanges.length,
     requestedRounds: totalRounds,

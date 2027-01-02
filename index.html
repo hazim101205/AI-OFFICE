@@ -19,7 +19,7 @@
           <span class="brand-dot"></span>
           <div>
             <h1>AI-OFFICE</h1>
-            <p>Hab Komando AI 3D · Fasa 8</p>
+            <p>Hab Komando AI 3D · Edisi Muktamad</p>
           </div>
         </header>
 
@@ -43,6 +43,38 @@
             <span aria-hidden="true">📋</span>
             <span>Taklimat</span>
             <span id="briefing-pill-badge" class="pill-badge" hidden>0</span>
+          </button>
+
+          <button
+            id="btn-cycle-lighting"
+            class="hub-launcher-btn compact-tool-btn"
+            type="button"
+            title="Tukar Suasana Pencahayaan 3D (Tekan L): Auto / Siang / Senja / Malam"
+            aria-label="Tukar mod pencahayaan pejabat 3D"
+          >
+            <span id="lighting-icon" aria-hidden="true">🌗</span>
+            <span id="lighting-label" class="compact-tool-label">Auto</span>
+          </button>
+
+          <button
+            id="btn-toggle-sound"
+            class="hub-launcher-btn compact-tool-btn"
+            type="button"
+            title="Hidupkan / Matikan kesan bunyi pejabat"
+            aria-label="Tukar kesan bunyi"
+            aria-pressed="true"
+          >
+            <span id="sound-icon" aria-hidden="true">🔊</span>
+          </button>
+
+          <button
+            id="btn-shortcuts-help"
+            class="hub-launcher-btn compact-tool-btn"
+            type="button"
+            title="Pintasan Kekunci &amp; Status Sistem AI (Tekan ?)"
+            aria-label="Buka panduan pintasan kekunci dan status sistem"
+          >
+            <span aria-hidden="true">⌨</span>
           </button>
         </div>
       </div>
@@ -303,7 +335,7 @@
                 </button>
               </div>
 
-              <!-- Pemilih Kedalaman Pusingan (Hanya kelihatan bila Mod Deep Research aktif) -->
+              <!-- Pemilih Kedalaman Pusingan & Carian Web (Hanya kelihatan bila Mod Deep Research aktif) -->
               <div id="research-depth-wrap" class="research-depth-wrap" hidden>
                 <span class="depth-label">Kedalaman:</span>
                 <select id="research-depth-select" class="depth-select" aria-label="Bilangan pusingan Deep Research">
@@ -311,6 +343,15 @@
                   <option value="6" selected>6 Pusingan (Mendalam)</option>
                   <option value="8">8 Pusingan (Jangka Panjang)</option>
                 </select>
+                <button
+                  id="btn-research-web-toggle"
+                  class="web-search-toggle is-active"
+                  type="button"
+                  aria-pressed="true"
+                  title="Hidupkan/matikan carian web Google semasa Deep Research (matikan jika pelan percuma kerap had kadar)"
+                >
+                  🌐 Web: ON
+                </button>
               </div>
             </div>
 
@@ -322,6 +363,15 @@
 
             <!-- Cadangan Prompt Pantas -->
             <div id="hub-quick-prompts" class="quick-prompts"></div>
+
+            <!-- Menu Autocomplete @mention -->
+            <div
+              id="hub-mention-menu"
+              class="mention-menu"
+              role="listbox"
+              aria-label="Cadangan @mention staf AI"
+              hidden
+            ></div>
 
             <!-- Kotak Input Luas + Butang Hantar -->
             <div class="composer-input-shell">
@@ -402,8 +452,66 @@
             </div>
             <div id="briefing-prev-work-list" class="briefing-prev-list"></div>
           </section>
+
+          <section class="briefing-card analytics-card">
+            <div class="briefing-card-header">
+              <span class="card-title">📊 Analitik Pasukan &amp; Status Sistem AI</span>
+              <button
+                id="btn-export-backup"
+                class="briefing-export-btn"
+                type="button"
+                title="Muat turun salinan sandaran sejarah sembang &amp; rekod kerja (.json)"
+              >
+                ⬇ Eksport Sandaran
+              </button>
+            </div>
+            <div id="briefing-analytics-grid" class="analytics-kpi-grid"></div>
+            <div id="briefing-staff-bars" class="analytics-staff-bars"></div>
+            <div id="briefing-system-health" class="system-health-strip"></div>
+          </section>
         </div>
       </aside>
+
+      <!-- Modal Pintasan Kekunci & Kesihatan Sistem -->
+      <div
+        id="shortcuts-modal"
+        class="shortcuts-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-modal-title"
+        hidden
+      >
+        <div class="shortcuts-modal-card">
+          <div class="shortcuts-modal-head">
+            <div>
+              <h3 id="shortcuts-modal-title">⌨ Pintasan Kekunci &amp; Status AI-OFFICE</h3>
+              <p class="shortcuts-modal-sub">Kawal ibu pejabat 3D dan Hab AI dengan lebih pantas</p>
+            </div>
+            <button
+              id="btn-close-shortcuts"
+              class="hub-close-btn"
+              type="button"
+              aria-label="Tutup modal pintasan"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="shortcuts-grid">
+            <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>K</kbd><span>Buka Hab Sembang Semua AI</span></div>
+            <div class="shortcut-row"><kbd>1</kbd> – <kbd>6</kbd><span>Fokus Kamera Bilik (Semua, SRM, SJK, Personal, Studio, Arkib)</span></div>
+            <div class="shortcut-row"><kbd>L</kbd><span>Tukar Suasana Pencahayaan 3D (Auto / Siang / Senja / Malam)</span></div>
+            <div class="shortcut-row"><kbd>@</kbd><span>Cadangan automatik @mention staf dalam kotak sembang</span></div>
+            <div class="shortcut-row"><kbd>?</kbd><span>Buka atau tutup panduan pintasan ini</span></div>
+            <div class="shortcut-row"><kbd>Esc</kbd><span>Tutup Hab AI atau tetingkap aktif</span></div>
+          </div>
+
+          <div class="shortcuts-health-box">
+            <div class="shortcuts-health-title">🩺 Diagnostik Enjin AI &amp; Model Aktif</div>
+            <div id="modal-system-health" class="modal-health-body">Menyemak status pelayan AI...</div>
+          </div>
+        </div>
+      </div>
 
       <!-- Petunjuk Kamera Ringkas -->
       <div class="camera-hint">
@@ -411,7 +519,11 @@
         <span class="sep">·</span>
         <span>Skrol: Zum</span>
         <span class="sep">·</span>
-        <span>Klik Staf / Ctrl+K: Hab AI</span>
+        <span>1-6: Bilik</span>
+        <span class="sep">·</span>
+        <span>L: Cahaya</span>
+        <span class="sep">·</span>
+        <span>Ctrl+K: Hab AI</span>
       </div>
     </div>
 
