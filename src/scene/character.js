@@ -547,6 +547,12 @@ export class ChibiCharacter {
     this.taskBadgeText = null;
     this._bubbleTimer = null;
 
+    // Sokongan Mod Kolaborasi / Huddle di pusat pejabat (Fasa 8)
+    this.huddleSpot = null;
+    this.huddleLookTarget = { x: 0, z: 0 };
+    this.isSpeakingInHuddle = false;
+    this.huddleLabel = 'Berbincang';
+
     // Aktiviti autonomi semasa Rehat
     this.eligibleSpots = [
       ...COMMON_ACTIVITY_SPOTS,
@@ -888,6 +894,11 @@ export class ChibiCharacter {
   }
 
   getActivityDescription() {
+    if (this.activity === 'collaborate') {
+      return this.isSpeakingInHuddle
+        ? 'Sedang berkongsi idea & berbincang bersama pasukan AI.'
+        : 'Sedang mendengar & berkolaborasi di zon mesyuarat pasukan.';
+    }
     if (this.activity === 'work') {
       return 'Sedang bekerja di meja komputer.';
     }
@@ -895,6 +906,9 @@ export class ChibiCharacter {
       return this.activeIdleSpot.sidebarDetail;
     }
     if (this.activity === 'walking') {
+      if (this.walkGoal === 'collaborate') {
+        return 'Sedang menuju ke zon mesyuarat untuk bekerjasama...';
+      }
       if (this.walkGoal === 'work') {
         return 'Sedang berjalan menuju ke meja kerja...';
       }
@@ -911,19 +925,27 @@ export class ChibiCharacter {
 
     const stateAttr = this.taskBadgeText
       ? 'task'
-      : this.activity === 'idle_activity'
-        ? 'idle_activity'
-        : this.activity;
+      : this.activity === 'collaborate'
+        ? 'task'
+        : this.activity === 'idle_activity'
+          ? 'idle_activity'
+          : this.activity;
     this.labelEl.dataset.state = stateAttr;
 
     if (this.taskBadgeText) {
       this.labelStatusEl.textContent = this.taskBadgeText;
+    } else if (this.activity === 'collaborate') {
+      this.labelStatusEl.textContent = this.isSpeakingInHuddle
+        ? 'Bercakap...'
+        : this.huddleLabel || 'Kolaborasi';
     } else if (this.activity === 'work') {
       this.labelStatusEl.textContent = 'Kerja';
     } else if (this.activity === 'idle_activity' && this.activeIdleSpot) {
       this.labelStatusEl.textContent = this.activeIdleSpot.label;
     } else if (this.activity === 'rest') {
       this.labelStatusEl.textContent = 'Rehat';
+    } else if (this.walkGoal === 'collaborate') {
+      this.labelStatusEl.textContent = 'Ke Mesyuarat';
     } else if (this.walkGoal === 'work') {
       this.labelStatusEl.textContent = 'Ke Meja';
     } else if (this.walkGoal === 'idle_activity' && this.pendingSpot) {
@@ -931,6 +953,65 @@ export class ChibiCharacter {
     } else {
       this.labelStatusEl.textContent = 'Ke Sofa';
     }
+  }
+
+  /**
+   * Memanggil karakter berjalan ke titik perbincangan pasukan di lorong tengah (z ≈ 0)
+   * untuk kolaborasi / deep research secara visual.
+   */
+  goToHuddle(spotPos, lookTarget = { x: 0, z: 0 }, label = 'Kolaborasi') {
+    this.targetMode = 'work';
+    this.idleCountdown = 0;
+    this._releaseReservedSpot();
+    this.activeIdleSpot = null;
+    this.pendingSpot = null;
+    if (this.waterCupMesh) this.waterCupMesh.visible = false;
+
+    this.huddleSpot = { x: spotPos.x, z: spotPos.z };
+    this.huddleLookTarget = { x: lookTarget.x, z: lookTarget.z };
+    this.huddleLabel = label;
+    this.isSpeakingInHuddle = false;
+
+    const distToSpot = Math.hypot(
+      this.group.position.x - spotPos.x,
+      this.group.position.z - spotPos.z
+    );
+    if (distToSpot < 0.2) {
+      this.activity = 'collaborate';
+      this.walkGoal = 'collaborate';
+      this.waypoints = [];
+      this._updateLabelUI();
+      if (this.onStateChange) this.onStateChange(this);
+      return;
+    }
+
+    this.walkGoal = 'collaborate';
+    this.waypoints = buildCleanRoute(
+      this.group.position.x,
+      this.group.position.z,
+      [
+        { x: spotPos.x, z: 0.0 },
+        { x: spotPos.x, z: spotPos.z },
+      ]
+    );
+    this.activity = 'walking';
+    this._updateLabelUI();
+    if (this.onStateChange) this.onStateChange(this);
+  }
+
+  setHuddleSpeaking(isSpeaking, lookAtPos = null) {
+    this.isSpeakingInHuddle = Boolean(isSpeaking);
+    if (lookAtPos && typeof lookAtPos.x === 'number' && typeof lookAtPos.z === 'number') {
+      this.huddleLookTarget = { x: lookAtPos.x, z: lookAtPos.z };
+    }
+    this._updateLabelUI();
+  }
+
+  leaveHuddle(nextMode = 'rest') {
+    this.huddleSpot = null;
+    this.isSpeakingInHuddle = false;
+    this.setTaskBadge(null);
+    this.setMode(nextMode);
   }
 
   _releaseReservedSpot() {
@@ -1121,7 +1202,10 @@ export class ChibiCharacter {
         this.waypoints.shift();
 
         if (this.waypoints.length === 0) {
-          if (this.walkGoal === 'work') {
+          if (this.walkGoal === 'collaborate') {
+            this.activity = 'collaborate';
+            this.idleCountdown = 0;
+          } else if (this.walkGoal === 'work') {
             this.activity = 'work';
             this.idleCountdown = 0;
           } else if (this.walkGoal === 'idle_activity' && this.pendingSpot) {
@@ -1237,6 +1321,119 @@ export class ChibiCharacter {
         -swing * 0.03,
         dt * 10
       );
+      return;
+    }
+
+    // 2b. Keadaan BERKOLABORASI / BERBINCANG DI ZON MESYUARAT
+    if (this.activity === 'collaborate') {
+      const breath = Math.sin(t * 2.4);
+      const lookDx = this.huddleLookTarget.x - this.group.position.x;
+      const lookDz = this.huddleLookTarget.z - this.group.position.z;
+      const targetRot =
+        Math.hypot(lookDx, lookDz) > 0.08
+          ? Math.atan2(lookDx, lookDz)
+          : this.group.rotation.y;
+
+      this.group.rotation.y = lerpAngle(this.group.rotation.y, targetRot, dt * 8);
+
+      const talkBounce = this.isSpeakingInHuddle
+        ? Math.abs(Math.sin(t * 7.5)) * 0.036
+        : 0;
+      this.bodyRoot.position.y = THREE.MathUtils.lerp(
+        this.bodyRoot.position.y,
+        talkBounce,
+        dt * 12
+      );
+      this.torsoGroup.position.y = THREE.MathUtils.lerp(
+        this.torsoGroup.position.y,
+        0.36 + breath * 0.01,
+        dt * 10
+      );
+      this.torsoGroup.rotation.x = THREE.MathUtils.lerp(
+        this.torsoGroup.rotation.x,
+        this.isSpeakingInHuddle ? 0.06 + Math.sin(t * 5.2) * 0.03 : 0.02,
+        dt * 8
+      );
+      this.torsoGroup.rotation.z = THREE.MathUtils.lerp(
+        this.torsoGroup.rotation.z,
+        this.isSpeakingInHuddle ? Math.sin(t * 4.5) * 0.045 : Math.sin(t * 1.3) * 0.018,
+        dt * 8
+      );
+      this.torsoMesh.scale.set(
+        1 + breath * 0.022,
+        1 + breath * 0.026,
+        1 + breath * 0.022
+      );
+
+      // Kaki berdiri menghadap rakan
+      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, -0.04, dt * 10);
+      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0.04, dt * 10);
+      this.leftArm.position.y = THREE.MathUtils.lerp(this.leftArm.position.y, 0.39, dt * 10);
+      this.rightArm.position.y = THREE.MathUtils.lerp(this.rightArm.position.y, 0.39, dt * 10);
+
+      if (this.isSpeakingInHuddle) {
+        // Gaya tangan aktif menerangkan idea semasa bercakap
+        this.rightArm.rotation.x = THREE.MathUtils.lerp(
+          this.rightArm.rotation.x,
+          -0.95 + Math.sin(t * 8.2) * 0.35,
+          dt * 14
+        );
+        this.leftArm.rotation.x = THREE.MathUtils.lerp(
+          this.leftArm.rotation.x,
+          -0.72 + Math.cos(t * 6.8) * 0.28,
+          dt * 14
+        );
+        this.rightArm.rotation.z = THREE.MathUtils.lerp(
+          this.rightArm.rotation.z,
+          -0.25 - Math.sin(t * 5.2) * 0.14,
+          dt * 10
+        );
+        this.leftArm.rotation.z = THREE.MathUtils.lerp(
+          this.leftArm.rotation.z,
+          0.25 + Math.cos(t * 5.2) * 0.14,
+          dt * 10
+        );
+        this.headGroup.rotation.x = THREE.MathUtils.lerp(
+          this.headGroup.rotation.x,
+          Math.sin(t * 6.5) * 0.09,
+          dt * 10
+        );
+        this.headGroup.rotation.y = THREE.MathUtils.lerp(
+          this.headGroup.rotation.y,
+          Math.sin(t * 2.6) * 0.2,
+          dt * 8
+        );
+        this.headGroup.rotation.z = THREE.MathUtils.lerp(
+          this.headGroup.rotation.z,
+          Math.sin(t * 3.8) * 0.06,
+          dt * 8
+        );
+      } else {
+        // Gaya mendengar penuh perhatian & mengangguk sesekali
+        this.rightArm.rotation.x = THREE.MathUtils.lerp(
+          this.rightArm.rotation.x,
+          -0.32 + Math.sin(t * 1.8) * 0.05,
+          dt * 8
+        );
+        this.leftArm.rotation.x = THREE.MathUtils.lerp(
+          this.leftArm.rotation.x,
+          -0.28 + Math.cos(t * 1.5) * 0.04,
+          dt * 8
+        );
+        this.rightArm.rotation.z = THREE.MathUtils.lerp(this.rightArm.rotation.z, -0.14, dt * 8);
+        this.leftArm.rotation.z = THREE.MathUtils.lerp(this.leftArm.rotation.z, 0.14, dt * 8);
+        this.headGroup.rotation.x = THREE.MathUtils.lerp(
+          this.headGroup.rotation.x,
+          0.03 + Math.max(0, Math.sin(t * 2.4)) * 0.1,
+          dt * 7
+        );
+        this.headGroup.rotation.y = THREE.MathUtils.lerp(
+          this.headGroup.rotation.y,
+          Math.sin(t * 0.9) * 0.08,
+          dt * 6
+        );
+        this.headGroup.rotation.z = THREE.MathUtils.lerp(this.headGroup.rotation.z, 0, dt * 6);
+      }
       return;
     }
 

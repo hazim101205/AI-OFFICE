@@ -6,8 +6,20 @@ import { CHARACTER_CONFIGS, ROOM_VIEWS } from './scene/config.js';
 import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter, ActivitySpotCoordinator } from './scene/character.js';
-import { StaffSidebar } from './ui/staffSidebar.js';
-import { generateStaffReply } from './services/aiService.js';
+import { buildCollaborationFx } from './scene/collaborationFx.js';
+import { CommandHub } from './ui/commandHub.js';
+import {
+  generateStaffReply,
+  fetchWorkspaceBriefing,
+  isApiKeyConfigured,
+} from './services/aiService.js';
+import { officeStore } from './services/officeStore.js';
+import {
+  planTeamApproach,
+  runCollaborativeTask,
+  runDeepResearch,
+  generateBriefingNarrative,
+} from './services/collaborationService.js';
 
 const container = document.getElementById('canvas-container');
 
@@ -55,7 +67,7 @@ function createSafeWebGLRenderer() {
   ];
 
   let lastError = null;
-  for (let i = 0; i < attempts.length; i++) {
+  for (let i = 0; i < attempts.length; i += 1) {
     try {
       const r = attempts[i]();
       return { renderer: r, isFallback: i > 0 };
@@ -66,11 +78,11 @@ function createSafeWebGLRenderer() {
   throw lastError || new Error('Gagal memulakan WebGLRenderer.');
 }
 
-// 1. Scene dengan warna latar belakang lembut secara langsung (lebih stabil dari alpha:true)
+// 1. Scene
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdce7f3);
 
-// 2. Kamera Isometrik Sejati (OrthographicCamera) untuk Ibu Pejabat 5-Bilik (20x15)
+// 2. Kamera Isometrik Sejati (OrthographicCamera)
 const ISO_OFFSET = new THREE.Vector3(21, 18.2, 21);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0.7, 0.1);
 const DEFAULT_CAM_POS = DEFAULT_TARGET.clone().add(ISO_OFFSET);
@@ -82,7 +94,6 @@ function getViewportSize() {
 }
 
 function getFrustumSize(currentAspect) {
-  // Pastikan kesemua 5 bilik + lounge tengah muat dengan kemas pada desktop & telefon iOS
   const minHorizontalSpan = currentAspect < 0.85 ? 26.5 : 23.8;
   const baseFrustum = currentAspect < 1.25 ? 24.5 : 20.8;
   return Math.max(baseFrustum, minHorizontalSpan / Math.max(currentAspect, 0.38));
@@ -102,7 +113,7 @@ const camera = new THREE.OrthographicCamera(
 camera.position.copy(DEFAULT_CAM_POS);
 camera.lookAt(DEFAULT_TARGET);
 
-// 3. WebGL Renderer dengan fallback automatik
+// 3. WebGL Renderer
 let renderer;
 let isFallbackRenderer = false;
 try {
@@ -127,7 +138,6 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
 
-// Pulihkan konteks secara automatik jika GPU/WebGL terputus
 renderer.domElement.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
   showErrorBanner(
@@ -141,7 +151,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
   if (banner) banner.remove();
 });
 
-// 4. CSS2D Renderer untuk label nama tajam di atas kepala karakter
+// 4. CSS2D Renderer untuk label & gelembung perbualan
 const labelRenderer = new CSS2DRenderer();
 labelRenderer.setSize(initW, initH);
 labelRenderer.domElement.style.position = 'absolute';
@@ -150,7 +160,7 @@ labelRenderer.domElement.style.left = '0';
 labelRenderer.domElement.style.pointerEvents = 'none';
 container.appendChild(labelRenderer.domElement);
 
-// 5. Kawalan Orbit Ringan (kekalkan sudut isometrik kemas tanpa menembusi dinding/lantai)
+// 5. Kawalan Orbit
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.copy(DEFAULT_TARGET);
 controls.enableDamping = true;
@@ -165,7 +175,7 @@ controls.minAzimuthAngle = 0.12;
 controls.maxAzimuthAngle = Math.PI / 2 - 0.12;
 controls.update();
 
-// 6. Pencahayaan Ibu Pejabat Cerah, Minimalis & Seimbang
+// 6. Pencahayaan
 const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xdbe4ef, 1.02);
 hemiLight.position.set(0, 18, 0);
 scene.add(hemiLight);
@@ -184,64 +194,48 @@ sunLight.shadow.camera.bottom = -14;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-// Cahaya pengisi hangat lembut di zon belajar minimalis (Bilik 3 — Krim & Sage)
 const studyFillLight = new THREE.PointLight(0xfff3de, 0.58, 11);
 studyFillLight.position.set(7.2, 2.8, -5.2);
 scene.add(studyFillLight);
 
-// Cahaya studio cerah di Bilik 4 (Ring Light / Softbox)
 const studioFillLight = new THREE.PointLight(0xe0f2fe, 0.6, 10);
 studioFillLight.position.set(-6.8, 2.6, 5.2);
 scene.add(studioFillLight);
 
-// Cahaya hangat berhampiran Lounge Tengah
 const loungeLight = new THREE.PointLight(0xfde68a, 0.55, 10);
 loungeLight.position.set(-2.4, 2.3, 3.6);
 scene.add(loungeLight);
 
-// 7. Bina Bilik Pejabat & Perabot
+// 7. Bina Pejabat, Perabot & Kesan Visual 3D Kolaborasi (Fasa 8)
 const officeRoom = buildOfficeRoom();
 scene.add(officeRoom.group);
 
 const furniture = buildFurniture();
 scene.add(furniture.group);
 
-// 8. Bina 5 Karakter Chibi, Panel Status, Bar Bilik & Panel Sisi Tugas (Fasa 5)
-const MIN_DESK_WORK_MS = 450;
+const collabFx = buildCollaborationFx();
+scene.add(collabFx.group);
+
+// 8. Bina 5 Karakter Chibi, Panel Status & Hab Komando AI (Fasa 8)
 const controlsContainer = document.getElementById('character-controls');
 const buttonsById = new Map();
 const rowsById = new Map();
 const characters = [];
 const charactersById = new Map();
-const activeTasks = new Map();
 const activityCoordinator = new ActivitySpotCoordinator();
 let selectedCharacter = null;
 let hoveredCharacter = null;
 
-function formatCurrentTime() {
-  return new Date().toLocaleTimeString('ms-MY', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-const staffSidebar = new StaffSidebar({
-  onSubmitTask: (character, prompt, options) => {
-    startAiTask(character, prompt, options);
-  },
-  onClose: () => {
-    clearCharacterSelection();
-  },
-});
+// Keadaan sesi AI aktif (tunggal / kolaborasi / deep research)
+let activeOperation = null;
+let commandHub = null;
 
 function updateSelectionHighlights(targetChar) {
   characters.forEach((ch) => {
     const isMatch = Boolean(targetChar && ch.id === targetChar.id);
     ch.setSelected(isMatch);
     const row = rowsById.get(ch.id);
-    if (row) {
-      row.classList.toggle('is-selected', isMatch);
-    }
+    if (row) row.classList.toggle('is-selected', isMatch);
   });
 }
 
@@ -249,7 +243,9 @@ function selectCharacter(character) {
   if (!character) return;
   selectedCharacter = character;
   updateSelectionHighlights(character);
-  staffSidebar.open(character);
+  if (commandHub) {
+    commandHub.open(character.id);
+  }
 }
 
 function clearCharacterSelection() {
@@ -257,248 +253,35 @@ function clearCharacterSelection() {
   updateSelectionHighlights(null);
 }
 
-function clearTaskDelayTimer(task) {
-  if (task && task.finishTimer) {
-    window.clearTimeout(task.finishTimer);
-    task.finishTimer = null;
-  }
-}
-
-function completeAiTask(character, task, result) {
-  if (activeTasks.get(character.id) !== task) return;
-  clearTaskDelayTimer(task);
-  activeTasks.delete(character.id);
-
-  const actionsExecuted = Array.isArray(result.actionsExecuted)
-    ? result.actionsExecuted
-    : [];
-  const hasSuccessfulAction = actionsExecuted.some((act) => act?.ok);
-
-  character.setTaskBadge(null);
-  character.showBubble(
-    hasSuccessfulAction
-      ? 'Tindakan Workspace siap! Balik ke sofa dulu.'
-      : 'Tugas siap! Balik ke sofa dulu.',
-    3200
-  );
-
-  staffSidebar.setTaskState(character.id, null);
-  staffSidebar.addReply(character.id, {
-    prompt: task.prompt,
-    reply: result.text,
-    model: result.modelUsed || result.model,
-    modelUsed: result.modelUsed || result.model,
-    modelTierUsed: result.modelTierUsed || task.modelTier,
-    modelTierRequested: task.modelTier,
-    fallbackUsed: Boolean(result.fallbackUsed),
-    actionsExecuted,
-    devWorkspaceNotice: result.devWorkspaceNotice || '',
-    time: formatCurrentTime(),
-  });
-
-  // Selepas jawapan AI diterima, karakter jalan balik ke sofa (Rehat)
-  character.setMode('rest');
-  syncDeskAndUI(character);
-}
-
-function failAiTask(character, task, error) {
-  if (activeTasks.get(character.id) !== task) return;
-  clearTaskDelayTimer(task);
-  activeTasks.delete(character.id);
-
-  const errorMessage =
-    error?.message ||
-    'Gagal mendapatkan jawapan daripada Gemini AI. Sila cuba lagi.';
-
-  character.setTaskBadge(null);
-  character.showBubble('Maaf, berlaku ralat AI.', 3200);
-
-  staffSidebar.setTaskState(character.id, null);
-  staffSidebar.addReply(character.id, {
-    prompt: task.prompt,
-    reply: errorMessage,
-    time: formatCurrentTime(),
-    isError: true,
-  });
-  staffSidebar.restoreDraftIfEmpty(character.id, task.prompt);
-
-  if (staffSidebar.getSelectedId() === character.id) {
-    staffSidebar.showFormError(errorMessage);
-  }
-
-  // Pulangkan karakter ke sofa supaya tidak tersangkut dalam mod Kerja
-  character.setMode('rest');
-  syncDeskAndUI(character);
-}
-
-function settleTaskIfReady(character, task) {
-  if (activeTasks.get(character.id) !== task) return;
-  if (task.phase !== 'working') return;
-  if (!task.settledResult && !task.settledError) return;
-
-  const elapsedAtDesk = performance.now() - task.workStartedAt;
-  const remaining = Math.max(0, MIN_DESK_WORK_MS - elapsedAtDesk);
-
-  const finalize = () => {
-    if (activeTasks.get(character.id) !== task) return;
-    if (task.settledError) {
-      failAiTask(character, task, task.settledError);
-    } else if (task.settledResult) {
-      completeAiTask(character, task, task.settledResult);
-    }
-  };
-
-  if (remaining > 0) {
-    clearTaskDelayTimer(task);
-    task.finishTimer = window.setTimeout(finalize, remaining);
-  } else {
-    finalize();
-  }
-}
-
-function beginDeskWorkPhase(character, task) {
-  task.phase = 'working';
-  task.workStartedAt = performance.now();
-  task.lastReportedSec = 0;
-  character.setTaskBadge('Kerja AI...');
-  staffSidebar.setTaskState(character.id, {
-    busy: true,
-    phase: 'working',
-    elapsedSeconds: 0,
-  });
-
-  // Jika panggilan AI sudah selesai semasa karakter berjalan ke meja, selesaikan dengan kemas
-  settleTaskIfReady(character, task);
-}
-
-function startAiTask(character, prompt, options = {}) {
-  if (activeTasks.has(character.id)) return;
-
-  const staffDefaultTier = character.config.defaultModelTier || 'flash';
-  const requestedTier =
-    options?.modelTier === 'pro' ||
-    options?.modelTier === 'flash' ||
-    options?.modelTier === 'lite'
-      ? options.modelTier
-      : staffDefaultTier;
-  const temperature =
-    typeof options?.temperature === 'number'
-      ? options.temperature
-      : character.config.temperature;
-
-  const abortController = new AbortController();
-  const task = {
-    prompt,
-    modelTier: requestedTier,
-    temperature,
-    phase: 'walking_to_desk',
-    workStartedAt: 0,
-    lastReportedSec: -1,
-    abortController,
-    settledResult: null,
-    settledError: null,
-    finishTimer: null,
-  };
-  activeTasks.set(character.id, task);
-
-  character.setTaskBadge('Ke Meja...');
-  character.showBubble('Baik! Saya ke meja sekarang.', 2200);
-  staffSidebar.setTaskState(character.id, {
-    busy: true,
-    phase: 'walking_to_desk',
-    elapsedSeconds: 0,
-  });
-
-  if (character.activity === 'work') {
-    beginDeskWorkPhase(character, task);
-    syncDeskAndUI(character);
-  } else {
-    character.setMode('work');
-    syncDeskAndUI(character);
-  }
-
-  // Jalankan panggilan Gemini API berserta profil model, temperature & konteks bilik staf
-  generateStaffReply({
-    prompt,
-    systemPrompt: character.config.systemPrompt,
-    roomKey: character.config.roomKey,
-    staffName: character.config.name,
-    modelTier: requestedTier,
-    temperature,
-    signal: abortController.signal,
-  })
-    .then((result) => {
-      if (activeTasks.get(character.id) !== task) return;
-      task.settledResult = result;
-      if (task.phase === 'working') {
-        settleTaskIfReady(character, task);
-      }
-    })
-    .catch((error) => {
-      if (activeTasks.get(character.id) !== task) return;
-      if (error?.code === 'ABORTED') return;
-      task.settledError = error;
-      if (task.phase === 'working') {
-        settleTaskIfReady(character, task);
-      } else {
-        // Jika gagal awal (contohnya ralat rangkaian/kunci API), hentikan terus tanpa menunggu sampai meja
-        failAiTask(character, task, error);
-      }
-    });
-}
-
-function cancelAiTask(character) {
-  const task = activeTasks.get(character.id);
-  if (!task) return;
-
-  clearTaskDelayTimer(task);
-  task.abortController.abort();
-  activeTasks.delete(character.id);
-
-  character.setTaskBadge(null);
-  staffSidebar.setTaskState(character.id, null);
-  staffSidebar.addReply(character.id, {
-    prompt: task.prompt,
-    reply: 'Tugasan AI dibatalkan kerana status staf ditukar kepada Rehat.',
-    time: formatCurrentTime(),
-    cancelled: true,
-  });
-}
-
 function syncDeskAndUI(character) {
-  const activeTask = activeTasks.get(character.id);
   const isAtDesk = character.activity === 'work';
   const isProcessingAi = Boolean(
-    activeTask && activeTask.phase === 'working' && isAtDesk
+    activeOperation &&
+      activeOperation.participantIds.includes(character.id) &&
+      (isAtDesk || character.activity === 'collaborate')
   );
 
-  // Monitor hanya aktif menyala apabila karakter sedang duduk di meja ('work')
-  // dan berkelip lembut apabila AI sedang aktif memproses tugas
   furniture.setDeskActive(character.id, isAtDesk);
-  furniture.setDeskProcessing(character.id, isProcessingAi);
+  furniture.setDeskProcessing(character.id, isProcessingAi && isAtDesk);
   character.setAiProcessing(isProcessingAi);
-
-  // Apabila karakter sampai di meja untuk tugas aktif, kekal mod Kerja sepanjang menunggu jawapan API
-  if (
-    activeTask &&
-    activeTask.phase === 'walking_to_desk' &&
-    character.activity === 'work'
-  ) {
-    beginDeskWorkPhase(character, activeTask);
-    furniture.setDeskProcessing(character.id, true);
-    character.setAiProcessing(true);
-  }
 
   const btn = buttonsById.get(character.id);
   if (btn) {
     btn.dataset.mode = character.targetMode;
     const textSpan = btn.querySelector('.btn-label');
     if (textSpan) {
-      textSpan.textContent = character.targetMode === 'work' ? 'Kerja' : 'Rehat';
+      textSpan.textContent =
+        character.activity === 'collaborate'
+          ? 'Huddle'
+          : character.targetMode === 'work'
+            ? 'Kerja'
+            : 'Rehat';
     }
   }
 
-  staffSidebar.syncCharacter(character);
+  if (commandHub) {
+    commandHub.syncCharacterStatus(character);
+  }
 }
 
 CHARACTER_CONFIGS.forEach((cfg) => {
@@ -512,11 +295,10 @@ CHARACTER_CONFIGS.forEach((cfg) => {
   characters.push(character);
   charactersById.set(cfg.id, character);
 
-  // Bina baris kawalan UI untuk setiap karakter
   const row = document.createElement('div');
   row.className = 'character-row';
   row.innerHTML = `
-    <button class="char-meta" type="button" title="Buka panel tugas ${cfg.name}">
+    <button class="char-meta" type="button" title="Buka sembang bersama ${cfg.name}">
       <span class="char-avatar" style="background:${cfg.accentColor}"></span>
       <div>
         <div class="char-name">${cfg.name}</div>
@@ -529,16 +311,19 @@ CHARACTER_CONFIGS.forEach((cfg) => {
     </button>
   `;
 
-  const metaBtn = row.querySelector('.char-meta');
-  metaBtn.addEventListener('click', () => {
+  row.querySelector('.char-meta').addEventListener('click', () => {
     selectCharacter(character);
   });
 
   const toggleBtn = row.querySelector('.toggle-btn');
   toggleBtn.addEventListener('click', () => {
     const nextMode = character.targetMode === 'work' ? 'rest' : 'work';
-    if (nextMode === 'rest') {
-      cancelAiTask(character);
+    if (
+      nextMode === 'rest' &&
+      activeOperation &&
+      activeOperation.participantIds.includes(character.id)
+    ) {
+      cancelActiveOperation('Tugasan dibatalkan kerana status staf ditukar kepada Rehat.');
     }
     character.setMode(nextMode);
     syncDeskAndUI(character);
@@ -550,6 +335,686 @@ CHARACTER_CONFIGS.forEach((cfg) => {
   syncDeskAndUI(character);
 });
 
+// =========================================================
+// Penyelarasan Huddle 3D (Kolaborasi & Deep Research Visual)
+// =========================================================
+function computeHuddlePositions(count) {
+  const spots = [];
+  const rx = count >= 4 ? 1.28 : 1.08;
+  const rz = count >= 4 ? 0.8 : 0.72;
+  const startAngle = -Math.PI / 2;
+  for (let i = 0; i < count; i += 1) {
+    const angle = startAngle + (i * Math.PI * 2) / Math.max(count, 1);
+    spots.push({
+      x: Math.cos(angle) * rx,
+      z: Math.sin(angle) * rz,
+    });
+  }
+  return spots;
+}
+
+function summonHuddle(participantIds, mode = 'collab') {
+  const chars = participantIds
+    .map((id) => charactersById.get(id))
+    .filter(Boolean);
+  const spots = computeHuddlePositions(chars.length);
+  const label = mode === 'research' ? 'Research' : 'Kolaborasi';
+
+  chars.forEach((ch, idx) => {
+    const spot = spots[idx] || { x: 0, z: 0 };
+    ch.setTaskBadge(mode === 'research' ? 'Research...' : 'Kolaborasi...');
+    ch.showBubble(
+      mode === 'research'
+        ? 'Jom berkumpul untuk Deep Research!'
+        : 'Baik! Jom berbincang di tengah!',
+      2600
+    );
+    ch.goToHuddle(spot, { x: 0, z: 0 }, label);
+    syncDeskAndUI(ch);
+  });
+
+  collabFx.setSession(mode, chars);
+  focusRoomView('all');
+}
+
+function highlightHuddleSpeaker(speakerId, targetId, participantIds, bubbleText = null) {
+  const speaker = charactersById.get(speakerId);
+  const target = charactersById.get(targetId);
+  if (!speaker) return;
+
+  const lookPos = target ? target.group.position : { x: 0, z: 0 };
+  speaker.setHuddleSpeaking(true, lookPos);
+  if (bubbleText) {
+    speaker.showBubble(bubbleText, 4600);
+  }
+  collabFx.setActiveSpeaker(speakerId);
+
+  participantIds.forEach((pid) => {
+    if (pid === speakerId) return;
+    const other = charactersById.get(pid);
+    if (other) {
+      other.setHuddleSpeaking(false, speaker.group.position);
+    }
+  });
+}
+
+function fireHuddleExchangeFx(fromId, toId, snippet) {
+  const fromChar = charactersById.get(fromId);
+  const toChar = charactersById.get(toId);
+  if (fromChar && snippet) {
+    fromChar.showBubble(snippet, 4400);
+  }
+  if (fromChar && toChar) {
+    const colorHex = new THREE.Color(fromChar.config.accentColor).getHex();
+    collabFx.triggerExchangePulse(
+      fromChar.group.position,
+      toChar.group.position,
+      colorHex
+    );
+  }
+}
+
+function releaseHuddle(participantIds, completionBubble = 'Selesai! Balik ke sofa dulu.') {
+  collabFx.setSession(null, []);
+  collabFx.setActiveSpeaker(null);
+  participantIds.forEach((id) => {
+    const ch = charactersById.get(id);
+    if (!ch) return;
+    ch.setTaskBadge(null);
+    if (completionBubble) {
+      ch.showBubble(completionBubble, 3200);
+    }
+    ch.leaveHuddle('rest');
+    syncDeskAndUI(ch);
+  });
+}
+
+// =========================================================
+// Pengendalian Operasi AI (Tunggal, Kolaborasi & Deep Research)
+// =========================================================
+function cancelActiveOperation(reasonText = 'Operasi AI dibatalkan oleh pengguna.') {
+  if (!activeOperation) return;
+  const op = activeOperation;
+  activeOperation = null;
+
+  op.abortController.abort();
+  if (op.isHuddle) {
+    releaseHuddle(op.participantIds, 'Operasi dibatalkan.');
+  } else {
+    op.participantIds.forEach((id) => {
+      const ch = charactersById.get(id);
+      if (!ch) return;
+      ch.setTaskBadge(null);
+      ch.setMode('rest');
+      syncDeskAndUI(ch);
+    });
+  }
+
+  officeStore.addMessage(op.channelId, {
+    senderType: 'ai',
+    staffName: 'AI-OFFICE',
+    text: reasonText,
+    cancelled: true,
+  });
+
+  commandHub.hideLiveTheater();
+  if (commandHub.getActiveChannel() === op.channelId) {
+    commandHub.renderMessages();
+  }
+}
+
+function summarizeCleanPreview(markdownText) {
+  return String(markdownText || '')
+    .replace(/[#>*_`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+}
+
+async function runSingleStaffOperation({
+  op,
+  character,
+  prompt,
+  modelTier,
+  temperature,
+}) {
+  op.participantIds = [character.id];
+  character.setTaskBadge('Kerja AI...');
+  character.showBubble('Baik! Saya uruskan sekarang.', 2600);
+  character.setMode('work');
+  syncDeskAndUI(character);
+
+  commandHub.updateTheaterProgress({
+    title: `${character.config.name} sedang memproses arahan...`,
+    stepLabel: character.config.roomShortName,
+    statusText: `${character.config.name} (${character.config.role}) sedang bekerja di meja komputer...`,
+    participantIds: [character.id],
+    activeSpeakerId: character.id,
+  });
+
+  const history = officeStore.getConversationHistoryForApi(op.channelId, 8);
+  const result = await generateStaffReply({
+    prompt,
+    systemPrompt: character.config.systemPrompt,
+    roomKey: character.config.roomKey,
+    staffName: character.config.name,
+    modelTier,
+    temperature,
+    conversationHistory: history.slice(0, -1), // elakkan duplikasi mesej semasa
+    signal: op.abortController.signal,
+  });
+
+  if (activeOperation !== op) return;
+  activeOperation = null;
+
+  const actionsExecuted = Array.isArray(result.actionsExecuted)
+    ? result.actionsExecuted
+    : [];
+  character.setTaskBadge(null);
+  character.showBubble(
+    actionsExecuted.some((a) => a?.ok)
+      ? 'Tindakan Workspace siap! Balik ke sofa dulu.'
+      : 'Tugas siap! Balik ke sofa dulu.',
+    3200
+  );
+  character.setMode('rest');
+  syncDeskAndUI(character);
+
+  officeStore.addMessage(op.channelId, {
+    senderType: 'ai',
+    kind: 'single',
+    staffId: character.id,
+    staffName: character.config.name,
+    staffRole: character.config.role,
+    staffColor: character.config.accentColor,
+    text: result.text,
+    modelUsed: result.modelUsed || result.model,
+    modelTierUsed: result.modelTierUsed || modelTier,
+    fallbackUsed: Boolean(result.fallbackUsed),
+    actionsExecuted,
+    groundingSources: result.groundingSources || [],
+    devWorkspaceNotice: result.devWorkspaceNotice || '',
+  });
+
+  officeStore.addTaskLog({
+    prompt,
+    mode: 'single',
+    staffIds: [character.id],
+    staffNames: [character.config.name],
+    channelId: op.channelId,
+    status: 'done',
+    summary: summarizeCleanPreview(result.text),
+    actionsExecuted,
+  });
+
+  commandHub.hideLiveTheater();
+  if (commandHub.getActiveChannel() === op.channelId) {
+    commandHub.renderMessages();
+  }
+  commandHub.setBriefingData(commandHub.latestBriefing);
+}
+
+async function handleHubSubmit({
+  channelId,
+  prompt,
+  mode, // 'auto' | 'collab' | 'research'
+  selectedTeamIds,
+  researchDepth,
+  modelTierSelection,
+  modelTierEffective,
+}) {
+  if (activeOperation) return;
+
+  const modeBadge =
+    mode === 'research'
+      ? `🔬 Deep Research (${researchDepth} Pusingan)`
+      : mode === 'collab'
+        ? '🤝 Mod Kolaborasi'
+        : selectedTeamIds.length > 0 && channelId === 'all'
+          ? `Pasukan: ${selectedTeamIds
+              .map((id) => charactersById.get(id)?.config.name || id)
+              .join(', ')}`
+          : '';
+
+  officeStore.addMessage(channelId, {
+    senderType: 'user',
+    mode,
+    modeBadge,
+    text: prompt,
+  });
+  commandHub.renderMessages();
+
+  const abortController = new AbortController();
+  const op = {
+    channelId,
+    prompt,
+    mode,
+    startedAt: performance.now(),
+    lastSec: 0,
+    abortController,
+    participantIds: [],
+    isHuddle: false,
+    finishResearchEarly: false,
+  };
+  activeOperation = op;
+
+  try {
+    // 1. MOD DEEP RESEARCH JANGKA PANJANG
+    if (mode === 'research') {
+      op.isHuddle = true;
+      commandHub.showLiveTheater({
+        title: `🔬 Deep Research Jangka Panjang (${researchDepth} Pusingan)`,
+        mode: 'research',
+        participants: CHARACTER_CONFIGS.map((c) => c.id),
+        stepLabel: `Pusingan 1/${researchDepth}`,
+        statusText: 'Memanggil pasukan penyelidik AI ke zon mesyuarat 3D...',
+      });
+
+      const res = await runDeepResearch({
+        topic: prompt,
+        staffConfigs: CHARACTER_CONFIGS,
+        depth: researchDepth,
+        modelTier: modelTierSelection,
+        signal: abortController.signal,
+        shouldFinishEarly: () => Boolean(op.finishResearchEarly),
+        onEvent: (ev) => {
+          if (activeOperation !== op) return;
+          if (ev.type === 'research_init') {
+            op.participantIds = ev.participants;
+            summonHuddle(ev.participants, 'research');
+            commandHub.updateTheaterProgress({
+              participantIds: ev.participants,
+              stepLabel: `0/${ev.totalRounds} Pusingan`,
+              statusText: 'Pasukan penyelidik sedang berkumpul untuk bertukar maklumat...',
+              percent: 6,
+            });
+          } else if (ev.type === 'research_round_start') {
+            const pct = Math.round(((ev.round - 0.5) / (ev.totalRounds + 1)) * 100);
+            highlightHuddleSpeaker(
+              ev.speakerId,
+              ev.targetId,
+              op.participantIds,
+              `Pusingan ${ev.round}: ${ev.phaseLabel}...`
+            );
+            commandHub.updateTheaterProgress({
+              stepLabel: `Pusingan ${ev.round}/${ev.totalRounds}`,
+              statusText: `${ev.speakerName} (${ev.roleTitle}) sedang menyiasat & menyediakan nota untuk ${ev.targetName}...`,
+              percent: pct,
+              activeSpeakerId: ev.speakerId,
+            });
+          } else if (ev.type === 'research_exchange') {
+            const ex = ev.exchange;
+            fireHuddleExchangeFx(ex.fromId, ex.toId, ex.bubbleSnippet);
+            commandHub.appendTheaterExchange(ex);
+            const pct = Math.round((ex.round / (ex.totalRounds + 1)) * 100);
+            commandHub.updateTheaterProgress({
+              percent: pct,
+              statusText: `${ex.fromName} menghantar penemuan ke ${ex.toName}${ev.totalSources ? ` · ${ev.totalSources} sumber web` : ''}`,
+            });
+          } else if (ev.type === 'research_compiling') {
+            highlightHuddleSpeaker(
+              ev.speakerId,
+              op.participantIds[0],
+              op.participantIds,
+              'Menyusun Laporan Deep Research muktamad...'
+            );
+            commandHub.updateTheaterProgress({
+              stepLabel: 'Menyusun Laporan',
+              statusText: `${ev.speakerName} sedang menggabungkan ${ev.completedRounds} pusingan dapatan menjadi laporan penuh...`,
+              percent: 92,
+              activeSpeakerId: ev.speakerId,
+            });
+          }
+        },
+      });
+
+      if (activeOperation !== op) return;
+      activeOperation = null;
+      releaseHuddle(
+        op.participantIds,
+        `Deep Research ${res.completedRounds} pusingan siap!`
+      );
+
+      officeStore.addMessage(channelId, {
+        senderType: 'ai',
+        kind: 'research',
+        staffName: 'Aina & Pasukan Penyelidik',
+        completedRounds: res.completedRounds,
+        participants: res.participants,
+        exchanges: res.exchanges,
+        text: res.text,
+        groundingSources: res.groundingSources,
+        modelUsed: res.modelUsed,
+        modelTierUsed: res.modelTierUsed,
+        fallbackUsed: res.fallbackUsed,
+        devWorkspaceNotice: res.devWorkspaceNotice,
+      });
+
+      officeStore.addTaskLog({
+        prompt,
+        mode: 'research',
+        staffIds: res.participants.map((p) => p.id),
+        staffNames: res.participants.map((p) => p.name),
+        channelId,
+        status: 'done',
+        summary: `Laporan Deep Research (${res.completedRounds} pusingan): ${summarizeCleanPreview(res.text)}`,
+      });
+
+      commandHub.hideLiveTheater();
+      if (commandHub.getActiveChannel() === channelId) {
+        commandHub.renderMessages();
+      }
+      commandHub.setBriefingData(commandHub.latestBriefing);
+      return;
+    }
+
+    // 2. SALURAN STAF TUNGGAL (MOD AUTO)
+    if (channelId !== 'all' && mode === 'auto') {
+      const staff = charactersById.get(channelId);
+      if (!staff) throw new Error('Staf tidak ditemui.');
+
+      commandHub.showLiveTheater({
+        title: `${staff.config.name} menerima arahan...`,
+        mode: 'single',
+        participants: [staff.id],
+        stepLabel: 'Menuju ke Meja',
+        statusText: `${staff.config.name} sedang membuka stesen kerja...`,
+      });
+
+      await runSingleStaffOperation({
+        op,
+        character: staff,
+        prompt,
+        modelTier: modelTierEffective,
+        temperature: staff.config.temperature,
+      });
+      return;
+    }
+
+    // 3. SALURAN SEMUA AI ATAU MOD KOLABORASI DIPAKSA
+    commandHub.showLiveTheater({
+      title: 'Menyelaras Pasukan AI...',
+      mode: 'collab',
+      participants:
+        selectedTeamIds.length > 0
+          ? selectedTeamIds
+          : CHARACTER_CONFIGS.map((c) => c.id),
+      stepLabel: 'Perancangan',
+      statusText: 'Penyelaras sedang mengenal pasti staf terbaik & pembahagian tugas...',
+    });
+
+    const forcedSelection =
+      channelId !== 'all' && mode === 'collab'
+        ? [
+            channelId,
+            ...CHARACTER_CONFIGS.map((c) => c.id)
+              .filter((id) => id !== channelId)
+              .slice(0, 2),
+          ]
+        : selectedTeamIds;
+
+    const plan = await planTeamApproach({
+      prompt,
+      staffConfigs: CHARACTER_CONFIGS,
+      selectedIds: forcedSelection,
+      forceCollab: mode === 'collab',
+      modelTier: modelTierSelection === 'auto' ? 'lite' : modelTierSelection,
+      signal: abortController.signal,
+    });
+
+    if (activeOperation !== op) return;
+
+    if (!plan.needsCollaboration && plan.participants.length === 1) {
+      const chosen = charactersById.get(plan.participants[0]) || characters[0];
+      const tier =
+        modelTierSelection === 'auto'
+          ? chosen.config.defaultModelTier || 'flash'
+          : modelTierSelection;
+      await runSingleStaffOperation({
+        op,
+        character: chosen,
+        prompt,
+        modelTier: tier,
+        temperature: chosen.config.temperature,
+      });
+      return;
+    }
+
+    // Jalankan Kolaborasi Sebenar Berbilang Staf AI!
+    op.isHuddle = true;
+    op.participantIds = plan.participants;
+    let totalSteps = plan.participants.length + Math.min(plan.participants.length, 3) + 1;
+
+    const collabResult = await runCollaborativeTask({
+      prompt,
+      plan,
+      staffConfigs: CHARACTER_CONFIGS,
+      modelTierOverride: modelTierSelection,
+      signal: abortController.signal,
+      onEvent: (ev) => {
+        if (activeOperation !== op) return;
+        if (ev.type === 'collab_plan') {
+          totalSteps = ev.totalSteps || totalSteps;
+          summonHuddle(ev.participants, 'collab');
+          commandHub.updateTheaterProgress({
+            title: `🤝 Kolaborasi Aktif (${ev.participants.length} Staf AI)`,
+            participantIds: ev.participants,
+            stepLabel: `0/${totalSteps} Langkah`,
+            statusText: ev.reason || 'Pasukan sedang berkumpul di pusat pejabat 3D...',
+            percent: 8,
+          });
+        } else if (ev.type === 'step_start') {
+          const pct = Math.round(((ev.stepIndex - 0.5) / totalSteps) * 100);
+          highlightHuddleSpeaker(
+            ev.speakerId,
+            ev.targetId,
+            op.participantIds,
+            ev.statusText
+          );
+          commandHub.updateTheaterProgress({
+            stepLabel: `${ev.stage}`,
+            statusText: ev.statusText,
+            percent: pct,
+            activeSpeakerId: ev.speakerId,
+          });
+        } else if (ev.type === 'exchange') {
+          const ex = ev.exchange;
+          fireHuddleExchangeFx(ex.fromId, ex.toId, ex.bubbleSnippet);
+          commandHub.appendTheaterExchange(ex);
+        }
+      },
+    });
+
+    if (activeOperation !== op) return;
+    activeOperation = null;
+    releaseHuddle(op.participantIds, 'Kolaborasi pasukan selesai! Hebat semua!');
+
+    officeStore.addMessage(channelId, {
+      senderType: 'ai',
+      kind: 'collab',
+      staffId: collabResult.leadId,
+      staffName: collabResult.leadName,
+      participants: collabResult.participants,
+      exchanges: collabResult.exchanges,
+      text: collabResult.text,
+      actionsExecuted: collabResult.actionsExecuted,
+      groundingSources: collabResult.groundingSources,
+      modelUsed: collabResult.modelUsed,
+      modelTierUsed: collabResult.modelTierUsed,
+      fallbackUsed: collabResult.fallbackUsed,
+      devWorkspaceNotice: collabResult.devWorkspaceNotice,
+    });
+
+    officeStore.addTaskLog({
+      prompt,
+      mode: 'collab',
+      staffIds: collabResult.participants.map((p) => p.id),
+      staffNames: collabResult.participants.map((p) => p.name),
+      channelId,
+      status: 'done',
+      summary: summarizeCleanPreview(collabResult.text),
+      actionsExecuted: collabResult.actionsExecuted,
+    });
+
+    commandHub.hideLiveTheater();
+    if (commandHub.getActiveChannel() === channelId) {
+      commandHub.renderMessages();
+    }
+    commandHub.setBriefingData(commandHub.latestBriefing);
+  } catch (err) {
+    if (activeOperation !== op) return;
+    activeOperation = null;
+
+    if (op.isHuddle) {
+      releaseHuddle(op.participantIds, 'Maaf, berlaku ralat semasa sesi.');
+    } else {
+      op.participantIds.forEach((id) => {
+        const ch = charactersById.get(id);
+        if (!ch) return;
+        ch.setTaskBadge(null);
+        ch.showBubble('Maaf, berlaku ralat AI.', 3000);
+        ch.setMode('rest');
+        syncDeskAndUI(ch);
+      });
+    }
+
+    const msg =
+      err?.message || 'Gagal memproses arahan AI. Sila cuba sebentar lagi.';
+    officeStore.addMessage(channelId, {
+      senderType: 'ai',
+      staffName: 'AI-OFFICE',
+      text: msg,
+      isError: true,
+    });
+    commandHub.restoreDraftIfEmpty(channelId, prompt);
+    commandHub.hideLiveTheater();
+    if (commandHub.getActiveChannel() === channelId) {
+      commandHub.renderMessages();
+      commandHub.showFormError(msg);
+    }
+  }
+}
+
+// =========================================================
+// Sistem Taklimat Log Masuk Automatik (Drive, Jadual & Kerja Lalu)
+// =========================================================
+let briefingAbortController = null;
+
+async function runLoginBriefing(isManualRefresh = false) {
+  if (briefingAbortController) {
+    briefingAbortController.abort();
+  }
+  briefingAbortController = new AbortController();
+  const signal = briefingAbortController.signal;
+
+  const meta = isManualRefresh ? officeStore.getMeta() : officeStore.recordLogin();
+  commandHub.setBriefingLoading();
+
+  // Ucapan mesra karakter 3D setiap kali pengguna log masuk
+  if (!isManualRefresh) {
+    const aina = charactersById.get('aina');
+    const aiman = charactersById.get('aiman');
+    if (aina) {
+      aina.showBubble('Selamat kembali! Saya sedang semak jadual & Drive terkini...', 4200);
+    }
+    if (aiman) {
+      window.setTimeout(() => {
+        if (!activeOperation) {
+          aiman.showBubble('Hai! Klik "Sembang Semua AI" jika perlukan pasukan kami.', 3800);
+        }
+      }, 2200);
+    }
+  }
+
+  const briefingData = await fetchWorkspaceBriefing({ signal });
+  if (signal.aborted) return;
+
+  const cachedNarrative = officeStore.getMeta().lastBriefingNarrative || '';
+  commandHub.setBriefingData(briefingData, cachedNarrative);
+
+  if (!isManualRefresh) {
+    commandHub.showLoginBriefingToast({
+      meta,
+      briefingData,
+      narrative: '',
+    });
+  }
+
+  // Jana ringkasan eksekutif AI ringkas (jika kunci API / Netlify tersedia)
+  if (isApiKeyConfigured()) {
+    try {
+      const previousWorkText = officeStore.buildPreviousWorkContext(6);
+      const narrative = await generateBriefingNarrative({
+        briefingData,
+        previousWorkText,
+        staffConfigs: CHARACTER_CONFIGS,
+        signal,
+      });
+      if (signal.aborted) return;
+      officeStore.saveBriefingNarrative(narrative);
+      commandHub.setBriefingNarrative(narrative);
+    } catch {
+      // Fallback ringkasan deterministik jika AI sedang terhad
+      const calCount = briefingData?.calendar?.events?.length || 0;
+      const taskCount = briefingData?.tasks?.items?.length || 0;
+      const prevLogs = officeStore.getTaskLogs(5);
+      const fallbackText = [
+        '**Selamat kembali ke AI-OFFICE!**',
+        briefingData?.workspaceEnabled
+          ? `- Jadual 7 hari akan datang: **${calCount} acara** · Google Tasks tertunggak: **${taskCount} tugasan**.`
+          : '- Mod pembangunan lokal aktif: pautan terus ke kesemua **5 folder Google Drive** sedia diakses di bawah.',
+        prevLogs.length > 0
+          ? `- Rekod kerja terdahulu: **${prevLogs.length} tugasan terbaru** sedia untuk disambung semula.`
+          : '- Tiada tugasan tertunggak — pasukan 5 staf AI sedia menerima arahan atau Deep Research.',
+      ].join('\n');
+      commandHub.setBriefingNarrative(fallbackText);
+    }
+  } else {
+    const prevLogs = officeStore.getTaskLogs(5);
+    const localNote = [
+      '**Selamat kembali ke AI-OFFICE!**',
+      `- Rekod kerja sebelum ini: **${prevLogs.length} tugasan** disimpan secara tempatan.`,
+      '- Semua 5 pautan Google Drive bilik tersedia di bawah. (Tetapkan `VITE_GEMINI_API_KEY` atau jalankan di Netlify untuk ringkasan AI & penyelarasan Workspace langsung.)',
+    ].join('\n');
+    commandHub.setBriefingNarrative(localNote);
+  }
+}
+
+// Inisialisasi CommandHub
+commandHub = new CommandHub({
+  characters,
+  onSubmitPrompt: handleHubSubmit,
+  onCancelActive: () => cancelActiveOperation(),
+  onFinishResearchEarly: () => {
+    if (activeOperation && activeOperation.mode === 'research') {
+      activeOperation.finishResearchEarly = true;
+    }
+  },
+  onRefreshBriefing: () => runLoginBriefing(true),
+  onSaveToDrive: (msg) => {
+    const targetStaffId = msg.staffId && charactersById.has(msg.staffId) ? msg.staffId : 'aina';
+    commandHub.switchChannel(targetStaffId);
+    commandHub.setInteractionMode('auto');
+    const titleHint =
+      msg.kind === 'research' ? 'Laporan Deep Research AI-OFFICE' : 'Pelan Kolaborasi Pasukan AI-OFFICE';
+    const excerpt = String(msg.text || '').slice(0, 2600);
+    commandHub.inputEl.value = `Cipta dokumen Google Docs baharu bertajuk "${titleHint}" terus ke Google Drive dengan kandungan berikut:\n\n${excerpt}`;
+    commandHub.inputEl.focus();
+  },
+  onSelectChannel: (channelId) => {
+    const ch = charactersById.get(channelId);
+    if (ch) {
+      selectedCharacter = ch;
+      updateSelectionHighlights(ch);
+    } else {
+      clearCharacterSelection();
+    }
+  },
+  onClose: () => {
+    clearCharacterSelection();
+  },
+});
+
 // Butang pantas Semua Kerja / Semua Rehat
 document.getElementById('btn-all-work').addEventListener('click', () => {
   characters.forEach((ch) => {
@@ -559,17 +1024,18 @@ document.getElementById('btn-all-work').addEventListener('click', () => {
 });
 
 document.getElementById('btn-all-rest').addEventListener('click', () => {
+  if (activeOperation) {
+    cancelActiveOperation('Semua staf ditukar kepada Rehat.');
+  }
   characters.forEach((ch) => {
-    cancelAiTask(ch);
     ch.setMode('rest');
     syncDeskAndUI(ch);
   });
 });
 
-// Butang set semula sudut kamera isometrik & Sistem Fokus Kamera Bilik Lancar (Fasa 5)
+// Bar Navigasi Bilik & Kamera Lancar
 const roomNavBarEl = document.getElementById('room-nav-bar');
 const roomButtonsById = new Map();
-let activeRoomViewId = 'all';
 
 const cameraTransition = {
   active: false,
@@ -579,7 +1045,6 @@ const cameraTransition = {
 };
 
 function updateRoomNavActiveState(roomId) {
-  activeRoomViewId = roomId;
   for (const [id, btn] of roomButtonsById.entries()) {
     const isCurrent = id === roomId;
     btn.classList.toggle('is-active', isCurrent);
@@ -593,12 +1058,14 @@ function focusRoomView(roomId) {
 
   const isCompactViewport = window.innerWidth <= 640;
   const targetVec = new THREE.Vector3(view.target.x, view.target.y, view.target.z);
-
-  // Kekalkan sudut orientasi isometrik semasa (atau set semula jika 'Semua Bilik')
   const offset =
     view.id === 'all'
       ? ISO_OFFSET.clone()
-      : camera.position.clone().sub(controls.target).normalize().multiplyScalar(ISO_OFFSET.length());
+      : camera.position
+          .clone()
+          .sub(controls.target)
+          .normalize()
+          .multiplyScalar(ISO_OFFSET.length());
 
   cameraTransition.target.copy(targetVec);
   cameraTransition.position.copy(targetVec).add(offset);
@@ -628,7 +1095,6 @@ if (roomNavBarEl) {
   updateRoomNavActiveState('all');
 }
 
-// Hentikan animasi kamera automatik apabila pengguna menggerakkan/zum kamera secara manual
 controls.addEventListener('start', () => {
   cameraTransition.active = false;
 });
@@ -637,7 +1103,6 @@ document.getElementById('btn-reset-camera').addEventListener('click', () => {
   focusRoomView('all');
 });
 
-// Butang minimumkan / kembangkan panel status pada skrin telefon
 const controlPanelEl = document.getElementById('control-panel');
 const togglePanelBtn = document.getElementById('btn-toggle-panel');
 if (controlPanelEl && togglePanelBtn) {
@@ -645,13 +1110,10 @@ if (controlPanelEl && togglePanelBtn) {
     const collapsed = controlPanelEl.classList.toggle('is-collapsed');
     togglePanelBtn.setAttribute('aria-expanded', String(!collapsed));
     togglePanelBtn.textContent = collapsed ? '▴' : '▾';
-    togglePanelBtn.title = collapsed
-      ? 'Kembangkan panel status'
-      : 'Minimumkan panel status';
   });
 }
 
-// 8b. Raycaster untuk klik & hover karakter 3D (mesra karakter yang sedang berjalan)
+// 8b. Raycaster untuk klik & hover karakter 3D
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 const characterGroups = characters.map((ch) => ch.group);
@@ -688,7 +1150,6 @@ function handlePointerDown(event) {
     y: event.clientY,
     pointerType: event.pointerType,
   };
-  // Simpan karakter pada pointerdown supaya klik ke atas karakter berjalan tetap tepat
   pointerDownChar = pickCharacterAtClientPoint(event.clientX, event.clientY);
 }
 
@@ -726,7 +1187,6 @@ function handlePointerUp(event) {
   pointerDownPos = null;
   pointerDownChar = null;
 
-  // Bezakan klik/sentuhan sebenar daripada seretan OrbitControls
   if (dist > maxTapDist) return;
 
   const hitChar =
@@ -737,8 +1197,17 @@ function handlePointerUp(event) {
 }
 
 function handleKeyDown(event) {
-  if (event.key === 'Escape' && staffSidebar.isOpen()) {
-    staffSidebar.close();
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    if (commandHub.isOpen()) {
+      commandHub.switchChannel('all');
+    } else {
+      commandHub.open('all');
+    }
+    return;
+  }
+  if (event.key === 'Escape' && commandHub.isOpen()) {
+    commandHub.close();
   }
 }
 
@@ -778,26 +1247,18 @@ function animate() {
 
   officeRoom.update(elapsed);
   furniture.update(elapsed);
+  collabFx.update(delta, elapsed);
   characters.forEach((ch) => ch.update(delta, elapsed));
 
-  // Kemas kini paparan masa menunggu jawapan Gemini AI bagi staf yang sedang di meja
-  if (activeTasks.size > 0) {
-    const now = performance.now();
-    for (const [charId, task] of activeTasks.entries()) {
-      if (task.phase !== 'working') continue;
-      const elapsedSeconds = Math.floor((now - task.workStartedAt) / 1000);
-      if (elapsedSeconds !== task.lastReportedSec) {
-        task.lastReportedSec = elapsedSeconds;
-        staffSidebar.setTaskState(charId, {
-          busy: true,
-          phase: 'working',
-          elapsedSeconds,
-        });
-      }
+  // Kemas kini pemasa langsung Teater AI
+  if (activeOperation) {
+    const sec = Math.floor((performance.now() - activeOperation.startedAt) / 1000);
+    if (sec !== activeOperation.lastSec) {
+      activeOperation.lastSec = sec;
+      commandHub.updateTheaterTimer(sec);
     }
   }
 
-  // Peluncuran kamera isometrik lancar (smooth pan & zoom) untuk Bar Navigasi Bilik
   if (cameraTransition.active) {
     const smoothAlpha = 1 - Math.exp(-Math.min(delta, 0.05) * 7.5);
     controls.target.lerp(cameraTransition.target, smoothAlpha);
@@ -818,7 +1279,6 @@ function animate() {
     }
   }
 
-  // Hadkan target pan agar pejabat sentiasa kekal dalam pandangan
   controls.target.x = THREE.MathUtils.clamp(controls.target.x, -10.5, 10.5);
   controls.target.z = THREE.MathUtils.clamp(controls.target.z, -8.0, 8.0);
   controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0.2, 2.2);
@@ -830,14 +1290,20 @@ function animate() {
 
 animate();
 
-// Bersihkan konteks WebGL bila Vite HMR reload supaya tidak berlaku skrin putih
+// Jalankan Taklimat Log Masuk Automatik setiap kali pengguna masuk ke AI-OFFICE!
+runLoginBriefing(false);
+
+// Pembersihan HMR Vite
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    for (const task of activeTasks.values()) {
-      clearTaskDelayTimer(task);
-      task.abortController.abort();
+    if (activeOperation) {
+      activeOperation.abortController.abort();
+      activeOperation = null;
     }
-    activeTasks.clear();
+    if (briefingAbortController) {
+      briefingAbortController.abort();
+    }
+    collabFx.dispose();
     characters.forEach((ch) => ch.dispose());
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);

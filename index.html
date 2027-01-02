@@ -7,20 +7,81 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0f172a" />
-    <title>AI-OFFICE — Ibu Pejabat AI 5-Bilik 3D</title>
+    <title>AI-OFFICE — Hab Komando &amp; Ibu Pejabat AI 3D</title>
   </head>
   <body>
     <div id="app">
       <div id="canvas-container"></div>
 
-      <!-- Lencana Tajuk Minimalis -->
-      <header class="brand-badge">
-        <span class="brand-dot"></span>
-        <div>
-          <h1>AI-OFFICE</h1>
-          <p>Pejabat AI 3D · Fasa 6</p>
+      <!-- Bar Atas Kiri: Jenama + Akses Pantas Taklimat & Hab AI -->
+      <div class="top-left-dock">
+        <header class="brand-badge">
+          <span class="brand-dot"></span>
+          <div>
+            <h1>AI-OFFICE</h1>
+            <p>Hab Komando AI 3D · Fasa 8</p>
+          </div>
+        </header>
+
+        <div class="top-quick-actions">
+          <button
+            id="btn-open-hub"
+            class="hub-launcher-btn primary"
+            type="button"
+            title="Buka Hab Sembang Semua AI (Ctrl+K)"
+          >
+            <span class="launcher-spark" aria-hidden="true">✦</span>
+            <span>Sembang Semua AI</span>
+          </button>
+
+          <button
+            id="btn-open-briefing"
+            class="hub-launcher-btn briefing-pill"
+            type="button"
+            title="Lihat Taklimat Drive, Jadual &amp; Kerja Sebelum Ini"
+          >
+            <span aria-hidden="true">📋</span>
+            <span>Taklimat</span>
+            <span id="briefing-pill-badge" class="pill-badge" hidden>0</span>
+          </button>
         </div>
-      </header>
+      </div>
+
+      <!-- Kad Pemberitahuan Taklimat Log Masuk (Login Briefing Toast) -->
+      <section
+        id="login-briefing-toast"
+        class="login-briefing-toast"
+        aria-label="Taklimat Masuk Pejabat"
+        hidden
+      >
+        <div class="toast-header">
+          <div class="toast-title-wrap">
+            <span class="toast-pulse" aria-hidden="true"></span>
+            <div>
+              <strong id="toast-greeting-title">Selamat Kembali ke AI-OFFICE</strong>
+              <span id="toast-greeting-sub" class="toast-sub">Menyemak Google Drive, jadual &amp; kerja terdahulu...</span>
+            </div>
+          </div>
+          <button
+            id="btn-dismiss-toast"
+            class="toast-close-btn"
+            type="button"
+            aria-label="Tutup pemberitahuan taklimat"
+          >
+            ✕
+          </button>
+        </div>
+        <div id="toast-metrics" class="toast-metrics"></div>
+        <p id="toast-summary-preview" class="toast-summary-preview"></p>
+        <div class="toast-actions">
+          <button id="btn-toast-view-briefing" class="toast-action-btn primary" type="button">
+            Lihat Taklimat Penuh
+          </button>
+          <button id="btn-toast-open-team" class="toast-action-btn" type="button">
+            Sembang Pasukan AI
+          </button>
+        </div>
+      </section>
 
       <!-- Bar Navigasi Bilik (Fokus Kamera Lancar) -->
       <nav
@@ -29,7 +90,7 @@
         aria-label="Navigasi Bilik Ibu Pejabat"
       ></nav>
 
-      <!-- Panel Kawalan Kecil di Penjuru Skrin -->
+      <!-- Panel Kawalan Status Pasukan (Penjuru Kanan Atas — Auto-kemas bila Hab AI dibuka) -->
       <aside id="control-panel" class="control-panel" aria-label="Kawalan Status Karakter">
         <div class="panel-header">
           <div>
@@ -74,102 +135,273 @@
         </div>
       </aside>
 
-      <!-- Panel Sisi (Sidebar) Tugas Staf Fasa 3 -->
+      <!-- HAB KOMANDO AI (Ruang Interaksi Luas: Semua AI, Kolaborasi, Deep Research, Taklimat & Staf 1-ke-1) -->
       <aside
-        id="staff-sidebar"
-        class="staff-sidebar"
-        aria-label="Panel Tugas Staf"
+        id="command-hub"
+        class="command-hub"
+        data-size="normal"
+        aria-label="Hab Komando AI-OFFICE"
         aria-hidden="true"
       >
-        <div class="sidebar-header">
-          <div class="sidebar-identity">
-            <div id="sidebar-avatar" class="sidebar-avatar">A</div>
-            <div class="sidebar-title-group">
-              <h2 id="sidebar-staff-name">Nama Staf</h2>
-              <p id="sidebar-staff-role" class="sidebar-role">Peranan</p>
+        <!-- Bahagian Atas: Tajuk + Saiz Panel + Tutup -->
+        <div class="hub-topbar">
+          <div class="hub-topbar-left">
+            <div id="hub-active-avatar" class="hub-avatar is-team">✦</div>
+            <div class="hub-title-group">
+              <h2 id="hub-title">Hab Pasukan AI</h2>
+              <p id="hub-subtitle" class="hub-subtitle">
+                Interaksi terus dengan semua 5 staf AI · Auto-kolaborasi &amp; Deep Research
+              </p>
             </div>
           </div>
-          <button
-            id="btn-close-sidebar"
-            class="sidebar-close-btn"
-            type="button"
-            title="Tutup panel (Esc)"
-            aria-label="Tutup panel tugas"
-          >
-            ✕
-          </button>
+
+          <div class="hub-topbar-actions">
+            <div class="hub-size-switcher" role="group" aria-label="Saiz paparan Hab AI">
+              <button
+                type="button"
+                class="hub-size-btn is-active"
+                data-size="normal"
+                title="Paparan Pisah Biasa"
+              >
+                Biasa
+              </button>
+              <button
+                type="button"
+                class="hub-size-btn"
+                data-size="wide"
+                title="Paparan Luas"
+              >
+                Luas
+              </button>
+              <button
+                type="button"
+                class="hub-size-btn"
+                data-size="focus"
+                title="Mod Fokus Penuh"
+              >
+                Fokus
+              </button>
+            </div>
+            <button
+              id="btn-close-hub"
+              class="hub-close-btn"
+              type="button"
+              title="Tutup Hab AI (Esc)"
+              aria-label="Tutup Hab AI"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
-        <div class="sidebar-section status-card">
-          <div class="status-row">
-            <span class="section-label">Status Semasa</span>
-            <span id="sidebar-status-badge" class="sidebar-status-pill" data-mode="rest">
+        <!-- Bar Saluran: Semua AI | Taklimat | 5 Staf Individu -->
+        <div id="hub-channel-tabs" class="hub-channel-tabs" role="tablist" aria-label="Pilih saluran AI"></div>
+
+        <!-- Jalur Konteks Ringkas (Profil, Status, Drive, Model Tier, Kosongkan Sembang) -->
+        <div id="hub-context-strip" class="hub-context-strip">
+          <div class="hub-context-left">
+            <span id="hub-status-pill" class="hub-status-pill" data-mode="team">
               <span class="status-dot"></span>
-              <span id="sidebar-status-text">Rehat</span>
+              <span id="hub-status-text">5 Staf Sedia</span>
             </span>
+            <a
+              id="hub-drive-btn"
+              class="hub-mini-link"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              ↗ Google Drive
+            </a>
           </div>
-          <p id="sidebar-activity-detail" class="status-detail">
-            Sedang berehat di sofa.
-          </p>
-        </div>
-
-        <div class="sidebar-section workspace-card">
-          <div class="workspace-meta">
-            <span id="sidebar-room-badge" class="workspace-room-badge">Bilik 1</span>
-            <span id="sidebar-drive-folder" class="workspace-folder-name">
-              Folder Google Drive
-            </span>
-          </div>
-          <a
-            id="sidebar-drive-link"
-            class="drive-link-btn"
-            href="#"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span class="drive-link-icon" aria-hidden="true">↗</span>
-            <span id="sidebar-drive-link-text">Buka Google Drive</span>
-          </a>
-        </div>
-
-        <form id="sidebar-task-form" class="sidebar-section task-form" novalidate>
-          <label for="sidebar-task-input" class="section-label">
-            Arahan Tugas
-          </label>
-          <div id="sidebar-quick-prompts" class="quick-prompts"></div>
-          <textarea
-            id="sidebar-task-input"
-            class="task-textarea"
-            rows="3"
-            placeholder="Taip arahan tugas untuk staf ini..."
-          ></textarea>
-          <p id="sidebar-form-error" class="form-error" hidden></p>
-          <button id="btn-send-task" class="send-task-btn" type="submit">
-            <span class="send-btn-text">Hantar Tugas</span>
-          </button>
-        </form>
-
-        <div id="sidebar-progress-card" class="sidebar-section progress-card" hidden>
-          <div class="progress-header">
-            <span class="progress-spinner" aria-hidden="true"></span>
-            <span id="sidebar-progress-label">Menuju ke meja kerja...</span>
-          </div>
-          <div class="progress-track">
-            <div id="sidebar-progress-bar" class="progress-bar"></div>
+          <div class="hub-context-right">
+            <div id="hub-model-dropdown" class="model-tier-dropdown"></div>
+            <button
+              id="btn-clear-chat"
+              class="hub-ghost-btn"
+              type="button"
+              title="Kosongkan sejarah sembang saluran ini"
+            >
+              Kosongkan
+            </button>
           </div>
         </div>
 
-        <div class="sidebar-section reply-section">
-          <div class="reply-section-header">
-            <span class="section-label">Jawapan &amp; Log Tugas</span>
-            <span id="sidebar-reply-count" class="reply-count">0</span>
-          </div>
-          <div id="sidebar-reply-list" class="reply-list">
-            <div class="reply-empty">
-              Belum ada tugas dihantar. Taip arahan di atas dan tekan
-              <strong>Hantar Tugas</strong> untuk mendapatkan jawapan Gemini AI.
+        <!-- PAPARAN 1: Suapan Sembang & Hasil AI (untuk Semua AI + 5 Staf) -->
+        <div id="hub-chat-view" class="hub-chat-view">
+          <div id="hub-message-list" class="hub-message-list"></div>
+
+          <!-- Kad Kemajuan Langsung (Tugas Tunggal / Kolaborasi / Deep Research) -->
+          <div id="hub-live-theater" class="hub-live-theater" hidden>
+            <div class="theater-header">
+              <div class="theater-title-row">
+                <span class="progress-spinner" aria-hidden="true"></span>
+                <strong id="theater-title">Pasukan AI sedang bekerjasama...</strong>
+              </div>
+              <div class="theater-meta-right">
+                <span id="theater-timer" class="theater-timer">0s</span>
+                <span id="theater-step-pill" class="theater-step-pill">Pusingan 1</span>
+              </div>
+            </div>
+
+            <div class="progress-track">
+              <div id="theater-progress-bar" class="progress-bar is-indeterminate"></div>
+            </div>
+
+            <div id="theater-participants" class="theater-participants"></div>
+            <p id="theater-status-text" class="theater-status-text">Menyelaras tugasan...</p>
+            <div id="theater-exchange-feed" class="theater-exchange-feed"></div>
+
+            <div class="theater-actions">
+              <button
+                id="btn-research-finish-early"
+                class="theater-btn finish-early"
+                type="button"
+                hidden
+              >
+                ✓ Henti &amp; Rumus Sekarang
+              </button>
+              <button
+                id="btn-cancel-active"
+                class="theater-btn cancel"
+                type="button"
+              >
+                ✕ Batal
+              </button>
             </div>
           </div>
+
+          <!-- Komposer Bawah Moden & Luas -->
+          <form id="hub-composer-form" class="hub-composer" novalidate>
+            <!-- Bar Mod Interaksi: Auto / Kolaborasi / Deep Research -->
+            <div class="composer-toolbar">
+              <div class="mode-pills" role="group" aria-label="Mod tugasan AI">
+                <button
+                  type="button"
+                  class="mode-pill is-active"
+                  data-mode="auto"
+                  title="Auto pintar — AI memilih pakar tunggal atau kolaborasi secara automatik"
+                >
+                  💬 Auto Pintar
+                </button>
+                <button
+                  type="button"
+                  class="mode-pill"
+                  data-mode="collab"
+                  title="Paksa sesi kolaborasi aktif antara staf AI di zon mesyuarat 3D"
+                >
+                  🤝 Kolaborasi
+                </button>
+                <button
+                  type="button"
+                  class="mode-pill"
+                  data-mode="research"
+                  title="Deep Research jangka panjang: bertukar maklumat 4–8 pusingan untuk dapatan paling menarik"
+                >
+                  🔬 Deep Research
+                </button>
+              </div>
+
+              <!-- Pemilih Kedalaman Pusingan (Hanya kelihatan bila Mod Deep Research aktif) -->
+              <div id="research-depth-wrap" class="research-depth-wrap" hidden>
+                <span class="depth-label">Kedalaman:</span>
+                <select id="research-depth-select" class="depth-select" aria-label="Bilangan pusingan Deep Research">
+                  <option value="4">4 Pusingan (Sederhana)</option>
+                  <option value="6" selected>6 Pusingan (Mendalam)</option>
+                  <option value="8">8 Pusingan (Jangka Panjang)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Pemilih Peserta Pasukan (Hanya dalam saluran Semua AI untuk mod Auto/Kolaborasi) -->
+            <div id="team-selector-bar" class="team-selector-bar">
+              <span class="selector-label">Peserta:</span>
+              <div id="team-selector-chips" class="team-selector-chips"></div>
+            </div>
+
+            <!-- Cadangan Prompt Pantas -->
+            <div id="hub-quick-prompts" class="quick-prompts"></div>
+
+            <!-- Kotak Input Luas + Butang Hantar -->
+            <div class="composer-input-shell">
+              <textarea
+                id="hub-prompt-input"
+                class="hub-textarea"
+                rows="3"
+                placeholder="Taip arahan kepada semua staf AI... (Guna @Aiman @Haziq @Aina @Lina @Mira, atau aktifkan Kolaborasi / Deep Research)"
+              ></textarea>
+              <button id="btn-hub-send" class="hub-send-btn" type="submit" title="Hantar arahan (Enter / Ctrl+Enter)">
+                <span id="hub-send-label">Hantar</span>
+                <span class="send-arrow" aria-hidden="true">➤</span>
+              </button>
+            </div>
+            <div class="composer-footer-hint">
+              <span id="hub-form-error" class="form-error" hidden></span>
+              <span id="hub-composer-hint" class="hint-text">
+                Enter untuk hantar · Shift+Enter baris baharu · Sokong @mention staf
+              </span>
+            </div>
+          </form>
+        </div>
+
+        <!-- PAPARAN 2: Taklimat Log Masuk (Google Drive, Jadual Calendar/Tasks & Kerja Sebelum Ini) -->
+        <div id="hub-briefing-view" class="hub-briefing-view" hidden>
+          <div class="briefing-hero">
+            <div>
+              <h3 id="briefing-hero-title">Taklimat Masuk Pejabat</h3>
+              <p id="briefing-hero-meta" class="briefing-hero-meta">
+                Menyelaras data terkini...
+              </p>
+            </div>
+            <button id="btn-refresh-briefing" class="briefing-refresh-btn" type="button">
+              ↻ Muat Semula
+            </button>
+          </div>
+
+          <div id="briefing-narrative-card" class="briefing-card narrative-card">
+            <div class="briefing-card-header">
+              <span class="card-title">✨ Ringkasan Eksekutif Aina &amp; Pasukan</span>
+              <span id="briefing-sync-badge" class="sync-badge">Menyemak...</span>
+            </div>
+            <div id="briefing-narrative-body" class="briefing-narrative-body">
+              Sedang menyediakan ringkasan terkini untuk anda...
+            </div>
+          </div>
+
+          <div class="briefing-grid">
+            <section class="briefing-card">
+              <div class="briefing-card-header">
+                <span class="card-title">📅 Jadual Google Calendar (7 Hari)</span>
+                <span id="briefing-cal-count" class="count-pill">0</span>
+              </div>
+              <div id="briefing-calendar-list" class="briefing-list"></div>
+            </section>
+
+            <section class="briefing-card">
+              <div class="briefing-card-header">
+                <span class="card-title">✅ Google Tasks Belum Siap</span>
+                <span id="briefing-tasks-count" class="count-pill">0</span>
+              </div>
+              <div id="briefing-tasks-list" class="briefing-list"></div>
+            </section>
+          </div>
+
+          <section class="briefing-card">
+            <div class="briefing-card-header">
+              <span class="card-title">📂 Kemas Kini Folder Google Drive (5 Bilik)</span>
+              <span id="briefing-drive-status" class="count-pill">5 Bilik</span>
+            </div>
+            <div id="briefing-drive-grid" class="briefing-drive-grid"></div>
+          </section>
+
+          <section class="briefing-card">
+            <div class="briefing-card-header">
+              <span class="card-title">🕒 Kerja Sebelum Ini &amp; Susulan</span>
+              <span id="briefing-prev-count" class="count-pill">0</span>
+            </div>
+            <div id="briefing-prev-work-list" class="briefing-prev-list"></div>
+          </section>
         </div>
       </aside>
 
@@ -179,7 +411,7 @@
         <span class="sep">·</span>
         <span>Skrol: Zum</span>
         <span class="sep">·</span>
-        <span>Klik Staf: Buka Panel</span>
+        <span>Klik Staf / Ctrl+K: Hab AI</span>
       </div>
     </div>
 

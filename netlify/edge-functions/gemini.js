@@ -337,6 +337,41 @@ function buildHttpErrorMessage(status, apiMessage, model) {
   return `Panggilan Gemini API gagal (Kod ${status}).${detail}`;
 }
 
+function extractGroundingSources(data) {
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const sources = [];
+  const seen = new Set();
+  for (const chunk of chunks) {
+    const uri = sanitizeHttpUrl(chunk?.web?.uri);
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    const title =
+      typeof chunk?.web?.title === 'string' && chunk.web.title.trim()
+        ? chunk.web.title.trim()
+        : uri;
+    sources.push({ title, url: uri });
+    if (sources.length >= 10) break;
+  }
+  return sources;
+}
+
+function sanitizeConversationHistory(rawHistory) {
+  if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
+  const sliced = rawHistory.slice(-10);
+  const formatted = [];
+  for (const msg of sliced) {
+    const role = msg?.role === 'model' ? 'model' : msg?.role === 'user' ? 'user' : '';
+    const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+    if (!role || !text) continue;
+    formatted.push({
+      role,
+      parts: [{ text: text.slice(0, 3500) }],
+    });
+  }
+  return formatted;
+}
+
 function extractPartsInfo(data) {
   const candidate = data?.candidates?.[0];
 
@@ -619,6 +654,32 @@ async function callGeminiWithFallback({
       payload: activePayload,
       timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
     });
+
+    // Jika Gemini API menolak google_search tool dengan status 400, ulang model sama tanpa google_search
+    if (
+      !result.timedOut &&
+      !result.networkError &&
+      result.upstreamResponse &&
+      result.upstreamResponse.status === 400 &&
+      Array.isArray(activePayload.tools) &&
+      activePayload.tools.some((t) => t && 'google_search' in t)
+    ) {
+      const apiMsg = result.data?.error?.message || '';
+      if (!/api key/i.test(apiMsg)) {
+        console.error(
+          `[gemini-edge] Model "${candidate.model}" menolak google_search (HTTP 400: ${apiMsg || 'tiada mesej'}). Mengulang tanpa carian web.`
+        );
+        const withoutSearch = { ...activePayload };
+        delete withoutSearch.tools;
+        activePayload = withoutSearch;
+        result = await callGeminiGenerateContent({
+          endpoint,
+          apiKey,
+          payload: activePayload,
+          timeoutMs: GEMINI_SAFETY_TIMEOUT_MS,
+        });
+      }
+    }
 
     // Jika Gemini API menolak parameter thinkingConfig dengan status 400, ulang model sama tanpa thinkingConfig
     if (
@@ -1101,6 +1162,139 @@ function buildFallbackSummaryFromActions(actionsExecuted) {
   return lines.join('\n');
 }
 
+function extractArrayFromBridge(payload, keys) {
+  if (!payload || typeof payload !== 'object') return [];
+  const nested =
+    payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+      ? payload.data
+      : payload.result &&
+          typeof payload.result === 'object' &&
+          !Array.isArray(payload.result)
+        ? payload.result
+        : null;
+
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (nested && Array.isArray(nested[key])) return nested[key];
+  }
+  return [];
+}
+
+function buildMalaysiaBriefingWindow(nowIso) {
+  const baseDate = new Date(nowIso);
+  const validBase = Number.isNaN(baseDate.getTime()) ? new Date() : baseDate;
+  const formatMyDate = (d) => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day}`;
+  };
+  const endDate = new Date(validBase.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return {
+    startIso: `${formatMyDate(validBase)}T00:00:00+08:00`,
+    endIso: `${formatMyDate(endDate)}T23:59:59+08:00`,
+  };
+}
+
+async function handleBriefingRequest(body) {
+  const cleanNowIso =
+    typeof body?.nowIso === 'string' && body.nowIso.trim()
+      ? body.nowIso.trim()
+      : getMalaysiaIsoNow();
+  const bridgeConfig = getWorkspaceBridgeConfig();
+
+  if (!bridgeConfig) {
+    return jsonResponse(
+      {
+        ok: true,
+        workspaceEnabled: false,
+        generatedAt: cleanNowIso,
+        calendar: { ok: false, events: [], error: 'Workspace Bridge belum diaktifkan.' },
+        tasks: { ok: false, items: [], error: 'Workspace Bridge belum diaktifkan.' },
+        driveRooms: {},
+      },
+      200
+    );
+  }
+
+  const { startIso, endIso } = buildMalaysiaBriefingWindow(cleanNowIso);
+  const roomKeys = ['srm', 'sjk', 'personal', 'studio', 'media'];
+  const BRIEFING_TIMEOUT_MS = 16000;
+
+  const [calRes, tasksRes, ...driveResults] = await Promise.all([
+    executeWorkspaceBridgeTool(bridgeConfig, {
+      action: 'list_calendar_events',
+      roomKey: 'personal',
+      args: { startIso, endIso },
+      timeoutMs: BRIEFING_TIMEOUT_MS,
+    }),
+    executeWorkspaceBridgeTool(bridgeConfig, {
+      action: 'list_tasks',
+      roomKey: 'personal',
+      args: { limit: 15 },
+      timeoutMs: BRIEFING_TIMEOUT_MS,
+    }),
+    ...roomKeys.map((rk) =>
+      executeWorkspaceBridgeTool(bridgeConfig, {
+        action: 'list_drive_files',
+        roomKey: rk,
+        args: { limit: 6 },
+        timeoutMs: BRIEFING_TIMEOUT_MS,
+      })
+    ),
+  ]);
+
+  const calendarEvents = calRes.ok
+    ? extractArrayFromBridge(calRes.responsePayload, ['events', 'items']).slice(0, 12)
+    : [];
+  const taskItems = tasksRes.ok
+    ? extractArrayFromBridge(tasksRes.responsePayload, ['tasks', 'items']).slice(0, 15)
+    : [];
+
+  const driveRooms = {};
+  roomKeys.forEach((rk, idx) => {
+    const res = driveResults[idx];
+    const files = res?.ok
+      ? extractArrayFromBridge(res.responsePayload, ['files', 'items']).slice(0, 6)
+      : [];
+    const payload = res?.responsePayload || {};
+    driveRooms[rk] = {
+      ok: Boolean(res?.ok),
+      folderName:
+        (typeof payload.folderName === 'string' && payload.folderName.trim()) ||
+        (typeof payload.data?.folderName === 'string' && payload.data.folderName.trim()) ||
+        '',
+      files,
+      error: res?.ok ? '' : res?.summary?.detail || 'Gagal menyemak folder Drive.',
+    };
+  });
+
+  return jsonResponse(
+    {
+      ok: true,
+      workspaceEnabled: true,
+      generatedAt: cleanNowIso,
+      window: { startIso, endIso },
+      calendar: {
+        ok: Boolean(calRes.ok),
+        events: calendarEvents,
+        error: calRes.ok ? '' : calRes.summary?.detail || '',
+      },
+      tasks: {
+        ok: Boolean(tasksRes.ok),
+        items: taskItems,
+        error: tasksRes.ok ? '' : tasksRes.summary?.detail || '',
+      },
+      driveRooms,
+    },
+    200
+  );
+}
+
 async function handleGeminiRequest(request) {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -1121,18 +1315,6 @@ async function handleGeminiRequest(request) {
     );
   }
 
-  const apiKey = getEnv('GEMINI_API_KEY');
-  if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
-    return jsonResponse(
-      {
-        error:
-          'Kunci API Gemini (GEMINI_API_KEY) belum ditetapkan pada pelayan Netlify. Sila tambah dalam Site configuration > Environment variables.',
-        code: 'MISSING_API_KEY',
-      },
-      500
-    );
-  }
-
   let body;
   try {
     body = await request.json();
@@ -1143,6 +1325,22 @@ async function handleGeminiRequest(request) {
         code: 'INVALID_JSON',
       },
       400
+    );
+  }
+
+  if (body?.mode === 'briefing') {
+    return handleBriefingRequest(body);
+  }
+
+  const apiKey = getEnv('GEMINI_API_KEY');
+  if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
+    return jsonResponse(
+      {
+        error:
+          'Kunci API Gemini (GEMINI_API_KEY) belum ditetapkan pada pelayan Netlify. Sila tambah dalam Site configuration > Environment variables.',
+        code: 'MISSING_API_KEY',
+      },
+      500
     );
   }
 
@@ -1184,7 +1382,9 @@ async function handleGeminiRequest(request) {
   const thinkingConfigUnsupportedModels = new Set();
 
   const bridgeConfig = getWorkspaceBridgeConfig();
-  const workspaceEnabled = Boolean(bridgeConfig);
+  const disableWorkspaceTools = Boolean(body?.disableWorkspaceTools);
+  const enableWebSearch = Boolean(body?.enableWebSearch);
+  const workspaceEnabled = Boolean(bridgeConfig) && !disableWorkspaceTools;
 
   const effectiveSystemPrompt = buildEffectiveSystemPrompt({
     systemPrompt: cleanSystemPrompt,
@@ -1194,7 +1394,9 @@ async function handleGeminiRequest(request) {
     workspaceEnabled,
   });
 
+  const historyContents = sanitizeConversationHistory(body?.conversationHistory);
   const contents = [
+    ...historyContents,
     {
       role: 'user',
       parts: [{ text: cleanPrompt }],
@@ -1202,6 +1404,7 @@ async function handleGeminiRequest(request) {
   ];
 
   const actionsExecuted = [];
+  let groundingSources = [];
 
   for (let turn = 0; turn <= MAX_TOOL_TURNS; turn += 1) {
     const canOfferTools = workspaceEnabled && turn < MAX_TOOL_TURNS;
@@ -1221,6 +1424,8 @@ async function handleGeminiRequest(request) {
           functionDeclarations: WORKSPACE_TOOL_DECLARATIONS,
         },
       ];
+    } else if (enableWebSearch) {
+      payload.tools = [{ google_search: {} }];
     }
 
     const callResult = await callGeminiWithFallback({
@@ -1403,6 +1608,7 @@ async function handleGeminiRequest(request) {
     }
 
     // Jawapan teks akhir diterima
+    groundingSources = extractGroundingSources(data);
     const finalText =
       extracted.text || buildFallbackSummaryFromActions(actionsExecuted);
 
@@ -1415,6 +1621,7 @@ async function handleGeminiRequest(request) {
         modelTierRequested: requestedTier,
         fallbackUsed,
         actionsExecuted,
+        groundingSources,
         workspaceEnabled,
       },
       200

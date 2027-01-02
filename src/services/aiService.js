@@ -250,6 +250,39 @@ function extractReplyText(data) {
  * Mod Produksi (Netlify) & `bunx netlify dev`: hantar permintaan ke Netlify Edge Function (/api/gemini)
  * berserta konteks roomKey, staffName, dan nowIso (+08:00) tanpa kunci API di pelayar web.
  */
+function extractGroundingSources(data) {
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const sources = [];
+  const seen = new Set();
+  for (const chunk of chunks) {
+    const uri =
+      typeof chunk?.web?.uri === 'string' && /^https?:\/\//i.test(chunk.web.uri.trim())
+        ? chunk.web.uri.trim()
+        : '';
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    const title =
+      typeof chunk?.web?.title === 'string' && chunk.web.title.trim()
+        ? chunk.web.title.trim()
+        : uri;
+    sources.push({ title, url: uri });
+    if (sources.length >= 10) break;
+  }
+  return sources;
+}
+
+function sanitizeHistoryForApi(rawHistory) {
+  if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
+  return rawHistory
+    .slice(-10)
+    .filter((m) => (m?.role === 'user' || m?.role === 'model') && typeof m?.text === 'string' && m.text.trim())
+    .map((m) => ({
+      role: m.role,
+      text: m.text.trim().slice(0, 3500),
+    }));
+}
+
 async function callNetlifyGeminiFunction({
   prompt,
   systemPrompt,
@@ -259,6 +292,9 @@ async function callNetlifyGeminiFunction({
   model,
   modelTier,
   temperature,
+  conversationHistory,
+  enableWebSearch,
+  disableWorkspaceTools,
   signal,
 }) {
   const normalizedTier = normalizeModelTier(modelTier);
@@ -274,6 +310,16 @@ async function callNetlifyGeminiFunction({
   };
   if (model) {
     requestBody.model = model;
+  }
+  const safeHistory = sanitizeHistoryForApi(conversationHistory);
+  if (safeHistory.length > 0) {
+    requestBody.conversationHistory = safeHistory;
+  }
+  if (enableWebSearch) {
+    requestBody.enableWebSearch = true;
+  }
+  if (disableWorkspaceTools) {
+    requestBody.disableWorkspaceTools = true;
   }
 
   const timeoutController = new AbortController();
@@ -375,6 +421,9 @@ async function callNetlifyGeminiFunction({
     actionsExecuted: Array.isArray(data?.actionsExecuted)
       ? data.actionsExecuted
       : [],
+    groundingSources: Array.isArray(data?.groundingSources)
+      ? data.groundingSources
+      : [],
     workspaceEnabled: Boolean(data?.workspaceEnabled),
     devWorkspaceNotice: '',
   };
@@ -393,6 +442,8 @@ async function callDirectGeminiApi({
   model,
   modelTier,
   temperature,
+  conversationHistory,
+  enableWebSearch,
   signal,
 }) {
   if (!isApiKeyConfigured()) {
@@ -424,8 +475,14 @@ async function callDirectGeminiApi({
     ? `${systemPrompt}\n\n${devContext}`
     : devContext;
 
-  const payload = {
+  const historyContents = sanitizeHistoryForApi(conversationHistory).map((m) => ({
+    role: m.role,
+    parts: [{ text: m.text }],
+  }));
+
+  const basePayload = {
     contents: [
+      ...historyContents,
       {
         role: 'user',
         parts: [{ text: prompt }],
@@ -439,6 +496,10 @@ async function callDirectGeminiApi({
     },
   };
 
+  const payload = enableWebSearch
+    ? { ...basePayload, tools: [{ google_search: {} }] }
+    : basePayload;
+
   const attemptedModels = [];
 
   for (let idx = 0; idx < candidates.length; idx += 1) {
@@ -446,35 +507,54 @@ async function callDirectGeminiApi({
     const targetModel = candidate.model;
     const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent`;
 
+    let activePayload = payload;
     let response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(payload),
-        signal,
-      });
-    } catch (err) {
-      if (err?.name === 'AbortError') {
-        throw new AIServiceError('Permintaan AI telah dibatalkan.', {
-          code: 'ABORTED',
-          cause: err,
-        });
-      }
-      throw new AIServiceError(
-        'Gagal menghubungi pelayan Gemini AI. Sila semak sambungan internet anda dan cuba lagi.',
-        { code: 'NETWORK_ERROR', cause: err }
-      );
-    }
-
     let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
+
+    const executeFetch = async (bodyPayload) => {
+      let resp;
+      try {
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(bodyPayload),
+          signal,
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          throw new AIServiceError('Permintaan AI telah dibatalkan.', {
+            code: 'ABORTED',
+            cause: err,
+          });
+        }
+        throw new AIServiceError(
+          'Gagal menghubungi pelayan Gemini AI. Sila semak sambungan internet anda dan cuba lagi.',
+          { code: 'NETWORK_ERROR', cause: err }
+        );
+      }
+
+      let parsed = null;
+      try {
+        parsed = await resp.json();
+      } catch {
+        parsed = null;
+      }
+      return { resp, parsed };
+    };
+
+    ({ resp: response, parsed: data } = await executeFetch(activePayload));
+
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      enableWebSearch &&
+      !/api key/i.test(data?.error?.message || '')
+    ) {
+      activePayload = basePayload;
+      ({ resp: response, parsed: data } = await executeFetch(activePayload));
     }
 
     if (!response.ok) {
@@ -508,6 +588,7 @@ async function callDirectGeminiApi({
       modelTierUsed: candidate.tier,
       fallbackUsed: idx > 0,
       actionsExecuted: [],
+      groundingSources: extractGroundingSources(data),
       workspaceEnabled: false,
       devWorkspaceNotice: DEV_WORKSPACE_NOTICE,
     };
@@ -544,6 +625,9 @@ export async function generateStaffReply({
   model,
   modelTier = 'flash',
   temperature,
+  conversationHistory = [],
+  enableWebSearch = false,
+  disableWorkspaceTools = false,
   signal,
 }) {
   const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -571,6 +655,9 @@ export async function generateStaffReply({
     model: explicitModel,
     modelTier: normalizedTier,
     temperature: safeTemperature,
+    conversationHistory,
+    enableWebSearch: Boolean(enableWebSearch),
+    disableWorkspaceTools: Boolean(disableWorkspaceTools),
     signal,
   };
 
@@ -599,4 +686,79 @@ export async function generateStaffReply({
   }
 
   return callNetlifyGeminiFunction(requestArgs);
+}
+
+/**
+ * Mengambil taklimat langsung Google Workspace (Calendar 7 hari, Tasks belum siap, & fail terkini 5 folder Drive)
+ * melalui Netlify Edge Function (/api/gemini dengan mode: 'briefing').
+ */
+export async function fetchWorkspaceBriefing({ signal } = {}) {
+  const nowIso = getMalaysiaIsoNow();
+  const fallbackResult = {
+    ok: true,
+    workspaceEnabled: false,
+    isLocalDevFallback: Boolean(import.meta.env.DEV),
+    generatedAt: nowIso,
+    calendar: { ok: false, events: [], error: '' },
+    tasks: { ok: false, items: [], error: '' },
+    driveRooms: {},
+  };
+
+  if (import.meta.env.DEV && netlifyEdgeMissingInDev) {
+    return fallbackResult;
+  }
+
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(), 22000);
+  const handleAbort = () => timeoutController.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      return fallbackResult;
+    }
+    signal.addEventListener('abort', handleAbort, { once: true });
+  }
+
+  try {
+    const resp = await fetch(NETLIFY_GEMINI_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'briefing',
+        nowIso,
+      }),
+      signal: timeoutController.signal,
+    });
+
+    if (resp.status === 404 && import.meta.env.DEV) {
+      netlifyEdgeMissingInDev = true;
+      return fallbackResult;
+    }
+
+    if (!resp.ok) {
+      return {
+        ...fallbackResult,
+        error: `Pelayan taklimat memulangkan Kod ${resp.status}.`,
+      };
+    }
+
+    const data = await resp.json();
+    return {
+      ok: Boolean(data?.ok ?? true),
+      workspaceEnabled: Boolean(data?.workspaceEnabled),
+      isLocalDevFallback: false,
+      generatedAt: data?.generatedAt || nowIso,
+      window: data?.window || null,
+      calendar: data?.calendar || { ok: false, events: [], error: '' },
+      tasks: data?.tasks || { ok: false, items: [], error: '' },
+      driveRooms: data?.driveRooms || {},
+    };
+  } catch {
+    return fallbackResult;
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', handleAbort);
+    }
+  }
 }
