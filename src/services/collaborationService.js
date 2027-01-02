@@ -15,9 +15,32 @@ import { generateStaffReply } from './aiService.js';
  */
 
 const STAFF_KEYWORDS = {
+  boss: [
+    'boss',
+    'ketua',
+    'taklimat',
+    'briefing',
+    'agih',
+    'agihan',
+    'selaras',
+    'delegasi',
+    'strategi keseluruhan',
+    'keutamaan hari ini',
+    'semua jabatan',
+    'mesyuarat',
+    'panggil mesyuarat',
+    'executive',
+  ],
   aiman: [
     'srm',
     'rakan muda',
+    'logistik',
+    'inventori',
+    'peralatan',
+    'aset',
+    'pinjaman',
+    'dewan',
+    'pengangkutan',
     'exco',
     'mt',
     'minit mesyuarat',
@@ -25,91 +48,123 @@ const STAFF_KEYWORDS = {
     'memo',
     'kelab',
     'persatuan',
-    'pentadbiran',
-    'perasmian',
-    'organisasi',
+    'dokumentasi',
+    'jadual kelab',
   ],
   haziq: [
     'sjk',
     'sentuhan jiwa',
     'komuniti',
+    'fasa projek',
+    'perancangan fasa',
+    'kemajuan',
+    'progress',
+    'milestone',
+    'laporan projek',
+    'laporan kemajuan',
     'gantt',
     'kanban',
     'ajk',
     'penajaan',
-    'sponsor',
     'tentatif',
     'protokol',
-    'whatsapp',
-    'telegram',
-    'blast',
     'projek',
     'program',
-    'strategi',
+    'kertas kerja',
+    'pengarah',
+    'bidder',
   ],
   aina: [
-    'jadual',
-    'kalendar',
-    'calendar',
-    'tasks',
-    'tugasan',
-    'utm',
     'kuliah',
+    'tugasan kuliah',
     'nota',
+    'utm',
     'akademik',
     'kuiz',
     'exam',
     'peperiksaan',
+    'gim',
+    'gym',
+    'workout',
+    'senaman',
+    'larian',
+    'running',
+    'jogging',
+    'kalori',
+    'protein',
+    'diet',
+    'makro',
+    'tidur',
+    'sleep',
+    'kesihatan',
+    'jadual',
+    'kalendar',
+    'calendar',
+    'tasks',
     'personal',
-    'peribadi',
-    'fokus',
-    'study',
-    'belajar',
-    'masa',
   ],
   lina: [
+    'kod',
+    'code',
+    'coding',
+    'debug',
+    'debugging',
+    'bug',
+    'ralat',
+    'error',
+    'javascript',
+    'python',
+    'html',
+    'css',
+    'react',
+    'vite',
+    'three.js',
+    'api',
+    'rangkaian',
+    'network',
+    'dns',
+    'cors',
+    'server',
+    'linux',
+    'docker',
+    'sistem',
+    'system',
+    'deploy',
+    'netlify',
+    'git',
     'skrip',
-    'video',
-    'tiktok',
-    'reels',
-    'shorts',
-    'youtube',
-    'konten',
-    'kandungan',
-    'content',
-    'hook',
-    'kapsyen',
-    'caption',
-    'cta',
-    'unboxing',
-    'studio',
-    'kreatif',
-    'publisiti',
-    'promosi',
-    'poster',
-    'kempen',
+    'script',
   ],
   mira: [
-    'sunting',
-    'edit',
-    'editing',
-    'montaj',
-    'klip',
-    'arkib',
-    'media',
-    'shot list',
-    'color grading',
-    'audio',
-    'vlog',
-    'rakaman',
-    'kamera',
-    'digicam',
-    'transisi',
+    'kajian pantas',
+    'banding',
+    'perbandingan',
+    'kewangan',
+    'bajet',
+    'budget',
+    'belanjawan',
+    'kos',
+    'perbelanjaan',
+    'simpanan',
+    'roi',
+    'tunai',
+    'duit',
+    'harga',
+    'mcp',
+    'integrasi',
+    'webhook',
+    'automasi',
+    'alat',
+    'tools',
+    'plugin',
   ],
 };
 
+const WORKSPACE_TOPIC_REGEX =
+  /\b(drive|folder|fail|file|dokumen|doc|kertas kerja|proposal|pengarah|sjk|srm|personal|kalendar|calendar|jadual saya|google tasks|tugasan saya|semak fail|review .* (fail|dokumen|kertas kerja|folder))\b/i;
+
 const COLLAB_TRIGGER_REGEX =
-  /\b(bekerjasama|kolaborasi|bincang|berbincang|gabung|bersama|pasukan|semua staf|semua ai|semua orang|team|mesyuarat|huddle|rancang lengkap|pelan menyeluruh|end[- ]to[- ]end|dari awal sampai akhir)\b/i;
+  /\b(bekerjasama|kolaborasi|bincang|berbincang|gabung|bersama|pasukan|semua staf|semua ai|semua orang|team|mesyuarat|huddle|agih|agihan|rancang lengkap|pelan menyeluruh|end[- ]to[- ]end|dari awal sampai akhir)\b/i;
 
 function sleepAbortable(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -247,25 +302,32 @@ function heuristicRoute(prompt, staffConfigs, forceCollab = false) {
 
   if (forceCollab || explicitCollabCue) {
     let picked = matched.slice(0, 4);
-    if (picked.length < 2) {
-      // Pilih pasukan teras pelbagai disiplin
-      const defaults = ['haziq', 'aina', 'lina', 'aiman'];
+    if (!picked.includes('boss') && staffConfigs.some((c) => c.id === 'boss')) {
+      picked = ['boss', ...picked.slice(0, 3)];
+    }
+    if (picked.length < 3) {
+      // Pilih pasukan teras pelbagai disiplin diketuai Boss Besar
+      const defaults = ['boss', 'haziq', 'aiman', 'mira', 'lina', 'aina'];
       for (const id of defaults) {
-        if (!picked.includes(id)) picked.push(id);
+        if (!picked.includes(id) && staffConfigs.some((c) => c.id === id)) {
+          picked.push(id);
+        }
         if (picked.length >= 3) break;
       }
     }
     return {
       needsCollaboration: true,
       participants: picked,
-      leadId: picked[0],
-      reason: 'Tugas memerlukan gabungan kepakaran beberapa staf AI.',
+      leadId: picked.includes('boss') ? 'boss' : picked[0],
+      reason: 'Boss Besar memanggil mesyuarat pasukan bagi menggabungkan kepakaran beberapa staf AI.',
       subtasks: Object.fromEntries(
         picked.map((id) => {
           const cfg = staffConfigs.find((c) => c.id === id);
           return [
             id,
-            `Sumbangkan kepakaran anda sebagai ${cfg?.role || id} untuk arahan pengguna ini.`,
+            id === 'boss'
+              ? 'Selaraskan objektif utama, semak keutamaan, dan agihkan fokus tugasan kepada pasukan.'
+              : `Sumbangkan kepakaran anda sebagai ${cfg?.role || id} untuk arahan pengguna ini.`,
           ];
         })
       ),
@@ -273,25 +335,30 @@ function heuristicRoute(prompt, staffConfigs, forceCollab = false) {
   }
 
   if (matched.length >= 2) {
-    const picked = matched.slice(0, 3);
+    let picked = matched.slice(0, 3);
+    if (!picked.includes('boss') && staffConfigs.some((c) => c.id === 'boss')) {
+      picked = ['boss', ...picked.slice(0, 3)];
+    }
     return {
       needsCollaboration: true,
       participants: picked,
-      leadId: picked[0],
-      reason: 'Prompt merentasi beberapa bidang kepakaran staf.',
+      leadId: picked.includes('boss') ? 'boss' : picked[0],
+      reason: 'Prompt merentasi beberapa bidang kepakaran — Boss Besar menyelaras perbincangan di Bilik Mesyuarat.',
       subtasks: Object.fromEntries(
         picked.map((id) => {
           const cfg = staffConfigs.find((c) => c.id === id);
           return [
             id,
-            `Fokus pada bahagian ${cfg?.role || id} bagi tugasan ini.`,
+            id === 'boss'
+              ? 'Buka perbincangan, selaraskan peranan, dan pastikan hasil pasukan tersusun.'
+              : `Fokus pada bahagian ${cfg?.role || id} bagi tugasan ini.`,
           ];
         })
       ),
     };
   }
 
-  const singleId = matched[0] || 'aina';
+  const singleId = matched[0] || 'boss';
   return {
     needsCollaboration: false,
     participants: [singleId],
@@ -322,7 +389,13 @@ export async function planTeamApproach({
       : explicitMentions;
 
   // Jika pengguna pilih tepat 1 staf dan tidak paksa kolaborasi
-  if (manualIds.length === 1 && !forceCollab) {
+  // (Kecuali jika @Boss diminta mengagih tugas / memanggil mesyuarat pasukan!)
+  const bossDelegating =
+    manualIds.length === 1 &&
+    manualIds[0] === 'boss' &&
+    COLLAB_TRIGGER_REGEX.test(prompt);
+
+  if (manualIds.length === 1 && !forceCollab && !bossDelegating) {
     const id = manualIds[0];
     return {
       needsCollaboration: false,
@@ -403,13 +476,15 @@ Format JSON wajib:
       }
 
       const finalParticipants = needsCollaboration
-        ? participants.slice(0, 5)
+        ? participants.slice(0, 6)
         : [participants[0]];
 
       const leadId =
         parsed.leadId && finalParticipants.includes(parsed.leadId)
           ? parsed.leadId
-          : finalParticipants[0];
+          : finalParticipants.includes('boss')
+            ? 'boss'
+            : finalParticipants[0];
 
       const subtasks = {};
       for (const pid of finalParticipants) {
@@ -508,11 +583,21 @@ export async function runCollaborativeTask({
     return cfg.defaultModelTier || 'flash';
   };
 
+  const delegationItems = participants.map((p) => ({
+    staffId: p.id,
+    name: p.name,
+    role: p.role,
+    accentColor: p.accentColor,
+    task: plan.subtasks?.[p.id] || `Sumbangan kepakaran ${p.role}`,
+    status: 'pending',
+  }));
+
   emit({
     type: 'collab_plan',
     participants: participants.map((p) => p.id),
     leadId: leadCfg.id,
     reason: plan.reason,
+    delegations: delegationItems,
     totalSteps: participants.length + Math.min(participants.length, 3) + 1,
   });
 
@@ -833,76 +918,78 @@ function deduplicateSources(sources) {
  */
 const RESEARCH_RELAY_BLUEPRINT = [
   {
-    staffId: 'aina',
-    roleTitle: 'Pemeta Sudut & Hipotesis Unik',
-    phaseLabel: 'Pemecahan Topik & Soalan Luar Jangka',
+    staffId: 'boss',
+    roleTitle: 'Pengerusi Kajian & Pengumpul Fakta Utama',
+    phaseLabel: 'Taklimat Skop, Semakan Sumber & Hipotesis',
     useWebSearch: true,
-    temp: 0.45,
+    allowWorkspaceOnTopic: true,
+    temp: 0.35,
     instruction:
-      'Pecahkan topik penyelidikan ini kepada 4–5 dimensi mendalam dan hipotesis yang JARANG difikirkan orang ramai. Haramkan jawapan klise buku teks! Senaraikan soalan kritikal, mekanisme tersembunyi, dan sudut yang perlu disiasat oleh rakan pasukan seterusnya.',
+      'Buka sesi Deep Research di Bilik Mesyuarat: jika topik melibatkan fail Google Drive / kalendar / tugasan pengguna, gunakan alat Workspace anda SEKARANG untuk mencari dan membaca fail sebenar tersebut (boleh guna targetRoom: "sjk", "srm", "personal", "studio", atau "media")! Kemudian pecahkan topik kepada 4–5 dimensi kritikal dan agihkan soalan tajam untuk disiasat pasukan.',
   },
   {
     staffId: 'haziq',
-    roleTitle: 'Peneroka Fakta, Data & Mekanisme',
-    phaseLabel: 'Siasatan Mekanisme & Bukti Konkrit',
+    roleTitle: 'Penganalisis Projek, Fasa & Bukti Teras',
+    phaseLabel: 'Siasatan Struktur, Mekanisme & Pelaksanaan',
     useWebSearch: true,
+    allowWorkspaceOnTopic: true,
     temp: 0.35,
     instruction:
-      'Siasat 2–3 soalan paling utama daripada peta Aina. Berikan fakta konkrit, angka/perbandingan, punca sebenar (root cause), dan bagaimana mekanisme ini berfungsi dalam dunia sebenar. Jangan ulang pengenalan asas — terus ke isi berat dan bukti.',
-  },
-  {
-    staffId: 'lina',
-    roleTitle: 'Pencari Sudut Paling Menarik & Counter-Intuitive',
-    phaseLabel: 'Pencarian "Aha! Moments" & Perspektif Segar',
-    useWebSearch: true,
-    temp: 0.78,
-    instruction:
-      'Baca dapatan Haziq dan cari sudut PALING MENARIK, mengejutkan, counter-intuitive (bertentangan dengan sangkaan umum), analogi hidup, atau faktor psikologi/budaya yang membuatkan pembaca berkata "Wah, tak sangka rupanya begini!".',
-  },
-  {
-    staffId: 'aiman',
-    roleTitle: 'Pengkritik (Devil’s Advocate) & Pengesan Jurang',
-    phaseLabel: 'Audit Kritikal & Cabaran Fakta',
-    useWebSearch: false,
-    temp: 0.35,
-    instruction:
-      'Jadi pengkritik yang tegas tetapi membina terhadap semua dapatan setakat ini! Kenal pasti: (1) bahagian mana yang masih terlalu umum/klise, (2) hujah balas atau risiko yang belum disebut, (3) 3 jurang maklumat spesifik yang WAJIB dijawab oleh rakan seterusnya supaya kajian ini bertaraf pakar.',
+      'Siasat 2–3 dimensi teras daripada taklimat Boss Besar (semak fail SJK 2.0 jika berkaitan). Berikan fakta konkrit, punca sebenar (root cause), fasa pelaksanaan, dan bukti dunia sebenar tanpa mengulang perkara asas.',
   },
   {
     staffId: 'mira',
-    roleTitle: 'Penganalisis Kajian Kes & Corak Tersembunyi',
-    phaseLabel: 'Kajian Kes Dunia Sebenar & Corak Tersembunyi',
+    roleTitle: 'Penganalisis Kajian Pantas, Kewangan & Alat/MCP',
+    phaseLabel: 'Analisis Kos/ROI, Perbandingan & Integrasi Alat',
     useWebSearch: true,
-    temp: 0.6,
+    temp: 0.45,
     instruction:
-      'Jawab secara langsung jurang maklumat yang dibangkitkan Aiman! Bawa 2–3 contoh konkrit / kajian kes sebenar (berjaya vs gagal), perbandingan sebelum-dan-selepas, dan corak tersembunyi yang mengikat keseluruhan dapatan.',
-  },
-  {
-    staffId: 'haziq',
-    roleTitle: 'Penguji Strategi & Impak Praktikal',
-    phaseLabel: 'Ujian Tekanan & Pelan Aplikasi Nyata',
-    useWebSearch: true,
-    temp: 0.4,
-    instruction:
-      'Uji ketahanan semua dapatan setakat ini: apa implikasi jangka pendek & panjangnya? Bina rangka keputusan atau langkah praktikal yang boleh terus digunakan, lengkap dengan perangkap biasa (common pitfalls) dan cara mengelakkannya.',
+      'Bawa sudut data kewangan/bajet, analisis kos-faedah (ROI), perbandingan pantas pilihan terbaik, serta peluang automasi atau integrasi alat/MCP yang ramai terlepas pandang.',
   },
   {
     staffId: 'lina',
-    roleTitle: 'Pencari Trend Masa Depan & Impak Emosi',
-    phaseLabel: 'Senario Masa Depan & Sintesis Naratif',
+    roleTitle: 'Jurutera Sistem, Teknikal & Pengesan Titik Lemah',
+    phaseLabel: 'Audit Teknikal, Rangkaian & Cabaran Kritikal',
     useWebSearch: true,
-    temp: 0.75,
+    temp: 0.32,
     instruction:
-      'Bina 2–3 senario masa depan atau anjakan besar yang bakal berlaku berkaitan topik ini. Tapis 3 penemuan paling "berharga & luar biasa" daripada keseluruhan perbincangan pasukan untuk diserlahkan dalam laporan akhir.',
+      'Jalankan audit teknikal & pemikiran kritikal (Devil’s Advocate) terhadap semua dapatan setakat ini! Kenal pasti kelemahan sistem, risiko teknikal/operasi, bahagian yang masih terlalu umum, serta 3 jurang maklumat yang WAJIB diselesaikan.',
   },
   {
     staffId: 'aiman',
-    roleTitle: 'Auditor Kualiti & Konsistensi Akhir',
+    roleTitle: 'Pakar Logistik, Inventori & Realiti Lapangan',
+    phaseLabel: 'Ujian Logistik, Peralatan & Kebolehlaksanaan',
+    useWebSearch: false,
+    temp: 0.35,
+    instruction:
+      'Jawab jurang pelaksanaan di lapangan: apakah keperluan logistik, inventori peralatan, jadual, dokumentasi, dan perangkap operasi sebenar (common pitfalls) yang perlu dielakkan?',
+  },
+  {
+    staffId: 'aina',
+    roleTitle: 'Penganalisis Faktor Manusia, Akademik & Prestasi',
+    phaseLabel: 'Impak Masa, Tenaga, Tabiat & Keseimbangan',
+    useWebSearch: true,
+    temp: 0.45,
+    instruction:
+      'Nilai kesan topik ini daripada sudut manusia, pengurusan masa pelajar/pengguna, fokus kognitif, rutin harian/kesihatan, dan bagaimana memastikan pelan ini benar-benar mampan untuk diamalkan.',
+  },
+  {
+    staffId: 'mira',
+    roleTitle: 'Pencari Sudut Luar Jangka & Trend Masa Depan',
+    phaseLabel: 'Penemuan Counter-Intuitive & Anjakan Baharu',
+    useWebSearch: true,
+    temp: 0.65,
+    instruction:
+      'Cari 2–3 dapatan paling mengejutkan / counter-intuitive dan senario masa depan yang menaikkan nilai kajian ini daripada tahap biasa kepada tahap pakar.',
+  },
+  {
+    staffId: 'boss',
+    roleTitle: 'Auditor Kualiti Eksekutif & Penapis Keputusan',
     phaseLabel: 'Semakan Konsistensi & Penapisan Permata Kajian',
     useWebSearch: false,
     temp: 0.3,
     instruction:
-      'Buat semakan akhir keseluruhan papan penemuan: buang sebarang percanggahan, sahkan aliran logik daripada fakta ke kesimpulan, dan senaraikan 5 penemuan teras paling kukuh untuk disusun menjadi laporan penyelidikan muktamad oleh Aina.',
+      'Buat semakan eksekutif terakhir keseluruhan papan penemuan: buang percanggahan, sahkan aliran logik, dan senaraikan 5 keputusan/penemuan teras paling kukuh untuk dijadikan laporan muktamad.',
   },
 ];
 
@@ -953,6 +1040,8 @@ export async function runDeepResearch({
   let anyFallback = false;
   let stoppedEarly = false;
   let webSearchAllowed = Boolean(enableWebSearch);
+  const topicNeedsWorkspace = WORKSPACE_TOPIC_REGEX.test(String(topic || ''));
+  const allActionsExecuted = [];
   let adaptiveTier = null; // Jika kena 429 berulang, turun automatik ke 'lite' untuk baki pusingan
   let earlyStopReason = '';
 
@@ -1019,17 +1108,18 @@ Peraturan Kualiti Wajib (Sangat Penting):
 - Tulis dalam Bahasa Melayu yang tajam, padat & menarik (sekitar 220–320 patah perkataan).`;
 
     let res;
+    const useWorkspaceThisRound = Boolean(topicNeedsWorkspace && stage.allowWorkspaceOnTopic);
     try {
       res = await resilientStaffCall(
         {
           prompt: roundPrompt,
-          systemPrompt: `${staff.systemPrompt}\n\n[Arahan Mod Deep Research]\nAnda kini sedang menyertai sesi penyelidikan mendalam jangka panjang secara bergilir bersama rakan AI-OFFICE. Fokus 100% kepada ketajaman pemikiran, fakta menarik, hujah luar jangka, dan kesinambungan pertukaran maklumat dengan pasukan.`,
+          systemPrompt: `${staff.systemPrompt}\n\n[Arahan Mod Deep Research]\nAnda kini sedang menyertai sesi penyelidikan mendalam jangka panjang secara bergilir bersama rakan AI-OFFICE di Bilik Mesyuarat Eksekutif. Fokus 100% kepada ketajaman pemikiran, fakta menarik, hujah luar jangka, dan kesinambungan pertukaran maklumat dengan pasukan.${useWorkspaceThisRound ? ' Topik ini merujuk fail/dokumen Google Workspace pengguna — gunakan alat Google Drive/Calendar/Tasks anda jika perlu untuk membaca sumber sebenar terlebih dahulu!' : ''}`,
           roomKey: staff.roomKey,
           staffName: staff.name,
           modelTier: adaptiveTier || resolveResearchTier(staff),
           temperature: stage.temp,
-          enableWebSearch: webSearchAllowed && stage.useWebSearch,
-          disableWorkspaceTools: true,
+          enableWebSearch: !useWorkspaceThisRound && webSearchAllowed && stage.useWebSearch,
+          disableWorkspaceTools: !useWorkspaceThisRound,
         },
         {
           signal,
@@ -1071,6 +1161,9 @@ Peraturan Kualiti Wajib (Sangat Penting):
     if (Array.isArray(res.groundingSources) && res.groundingSources.length > 0) {
       allSources.push(...res.groundingSources);
     }
+    if (Array.isArray(res.actionsExecuted) && res.actionsExecuted.length > 0) {
+      allActionsExecuted.push(...res.actionsExecuted);
+    }
 
     const exchange = {
       round: i + 1,
@@ -1111,7 +1204,7 @@ Peraturan Kualiti Wajib (Sangat Penting):
 
   await sleepAbortable(1100, signal);
 
-  const leadResearcher = configById.get('aina') || staffConfigs[0];
+  const leadResearcher = configById.get('boss') || configById.get('aina') || staffConfigs[0];
   emit({
     type: 'research_compiling',
     speakerId: leadResearcher.id,
@@ -1214,6 +1307,7 @@ Pastikan laporan ini kaya dengan isi, tajam, tersusun, dan jauh lebih mendalam d
         accentColor: p.accentColor,
       })),
     exchanges,
+    actionsExecuted: allActionsExecuted,
     groundingSources: uniqueSources,
     modelUsed: finalRes.modelUsed || finalRes.model || lastModelUsed,
     modelTierUsed: finalRes.modelTierUsed || lastTierUsed,
@@ -1292,8 +1386,8 @@ Format jawapan (ringkas, maksimum 5–6 baris sahaja, tanpa berjela-jela):
   const res = await generateStaffReply({
     prompt,
     systemPrompt:
-      'Anda ialah Aina, Ketua Taklimat & Pembantu Peribadi AI-OFFICE. Berikan taklimat log masuk yang tepat, ceria, dan berasaskan fakta data yang diberikan sahaja tanpa mereka-reka fail atau acara palsu.',
-    staffName: 'Aina',
+      'Anda ialah Boss Besar, Penyelaras Utama & Ketua Taklimat Ibu Pejabat AI-OFFICE. Berikan taklimat log masuk harian yang tegas, tersusun, mesra, dan berasaskan fakta data sebenar yang diberikan sahaja, serta cadangkan staf mana (Aiman, Haziq, Aina, Lina, atau Mira) yang sesuai membantu tindakan seterusnya.',
+    staffName: 'Boss Besar',
     modelTier: 'lite',
     temperature: 0.35,
     disableWorkspaceTools: true,

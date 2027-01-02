@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CHARACTER_CONFIGS,
   LOUNGE_CONFIG,
+  MEETING_ROOM_CONFIG,
   PERSONAL_PALETTE,
 } from './config.js';
 
@@ -157,39 +158,49 @@ function createDeskUnit(config) {
   const deskGroup = new THREE.Group();
   deskGroup.position.set(config.deskPos.x, 0, config.deskPos.z);
 
+  const isBoss = config.deskStyle === 'boss';
   const isPersonal = config.deskStyle === 'personal';
   const isStudio = config.deskStyle === 'studio';
   const isArchive = config.deskStyle === 'archive';
   const isSjk = config.deskStyle === 'sjk';
 
-  const deskWidth = isSjk || isStudio || isArchive ? 2.3 : isPersonal ? 2.2 : 2.05;
-  const deskDepth = isSjk ? 1.06 : 1.0;
+  const deskWidth = isBoss
+    ? 2.45
+    : isSjk || isStudio || isArchive
+      ? 2.3
+      : isPersonal
+        ? 2.2
+        : 2.05;
+  const deskDepth = isBoss ? 1.12 : isSjk ? 1.06 : 1.0;
 
-  const topColor = isPersonal
-    ? PERSONAL_PALETTE.oak
-    : isStudio
-      ? 0xe2e8f0
-      : isArchive
-        ? 0xede9fe
-        : 0xe6caa4;
-  const legColor = isPersonal ? PERSONAL_PALETTE.oak : 0x334155;
+  const topColor = isBoss
+    ? 0x3b2a22
+    : isPersonal
+      ? PERSONAL_PALETTE.oak
+      : isStudio
+        ? 0x1e293b
+        : isArchive
+          ? 0xede9fe
+          : 0xe6caa4;
+  const legColor = isBoss ? 0x1e293b : isPersonal ? PERSONAL_PALETTE.oak : 0x334155;
 
   const topMat = new THREE.MeshStandardMaterial({
     color: topColor,
-    roughness: isPersonal ? 0.52 : 0.6,
+    roughness: isBoss ? 0.38 : isPersonal ? 0.52 : 0.6,
   });
   const legMat = new THREE.MeshStandardMaterial({
     color: legColor,
-    roughness: isPersonal ? 0.52 : 0.45,
-    metalness: isPersonal ? 0.05 : 0.32,
+    roughness: isPersonal ? 0.52 : 0.42,
+    metalness: isPersonal ? 0.05 : 0.38,
   });
-  const goldMat = isPersonal
-    ? new THREE.MeshStandardMaterial({
-        color: PERSONAL_PALETTE.gold,
-        roughness: 0.28,
-        metalness: 0.68,
-      })
-    : null;
+  const goldMat =
+    isPersonal || isBoss
+      ? new THREE.MeshStandardMaterial({
+          color: PERSONAL_PALETTE.gold,
+          roughness: 0.26,
+          metalness: 0.72,
+        })
+      : null;
 
   // Permukaan meja
   const top = new THREE.Mesh(
@@ -252,45 +263,104 @@ function createDeskUnit(config) {
 
   const activeControllables = [];
 
-  if (isStudio) {
-    // BILIK 4 (Studio Kandungan): Meja Suntingan Dwi-Monitor!
-    const leftMon = createMonitorMesh({
-      width: 0.72,
-      height: 0.43,
-      activeColor: 0x34d399,
+  if (isBoss) {
+    // SUITE BOSS BESAR: Dwi-Monitor Komando Eksekutif + Papan Nama Emas
+    const leftCmd = createMonitorMesh({
+      width: 0.84,
+      height: 0.45,
+      activeColor: 0xfacc15,
+      standColor: PERSONAL_PALETTE.gold,
+      bezelColor: 0x0f172a,
     });
-    leftMon.group.position.set(-0.22, 0.8, 0.17);
-    leftMon.group.rotation.y = 0.16;
+    leftCmd.group.position.set(-0.34, 0.8, 0.2);
+    leftCmd.group.rotation.y = 0.14;
+    deskGroup.add(leftCmd.group);
+    activeControllables.push(leftCmd);
+
+    const rightCmd = createMonitorMesh({
+      width: 0.84,
+      height: 0.45,
+      activeColor: 0x38bdf8,
+      standColor: PERSONAL_PALETTE.gold,
+      bezelColor: 0x0f172a,
+    });
+    rightCmd.group.position.set(0.52, 0.8, 0.18);
+    rightCmd.group.rotation.y = -0.14;
+    deskGroup.add(rightCmd.group);
+    activeControllables.push(rightCmd);
+
+    // Papan nama "BOSS BESAR" berbingkai emas di depan meja
+    const nameplate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.11, 0.07),
+      goldMat
+    );
+    nameplate.position.set(0.08, 0.85, 0.44);
+    nameplate.castShadow = true;
+    deskGroup.add(nameplate);
+
+    // Glob mini eksekutif di penjuru kiri meja
+    const globeStand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.07, 0.06, 10),
+      goldMat
+    );
+    globeStand.position.set(-0.96, 0.83, 0.24);
+    const globeBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+    );
+    globeBall.position.set(-0.96, 0.96, 0.24);
+    deskGroup.add(globeStand, globeBall);
+  } else if (isStudio) {
+    // BILIK 4 (Makmal Kod & Sistem — Lina): Stesen Kerja 3-Monitor Kod!
+    const centerMon = createMonitorMesh({
+      width: 0.72,
+      height: 0.44,
+      activeColor: 0x10b981,
+    });
+    centerMon.group.position.set(0.12, 0.8, 0.2);
+    deskGroup.add(centerMon.group);
+    activeControllables.push(centerMon);
+
+    const leftMon = createMonitorMesh({
+      width: 0.56,
+      height: 0.42,
+      activeColor: 0x38bdf8,
+    });
+    leftMon.group.position.set(-0.56, 0.8, 0.11);
+    leftMon.group.rotation.y = 0.28;
     deskGroup.add(leftMon.group);
     activeControllables.push(leftMon);
 
     const rightMon = createMonitorMesh({
-      width: 0.72,
-      height: 0.43,
-      activeColor: 0x38bdf8,
+      width: 0.56,
+      height: 0.42,
+      activeColor: 0x34d399,
     });
-    rightMon.group.position.set(0.54, 0.8, 0.15);
-    rightMon.group.rotation.y = -0.16;
+    rightMon.group.position.set(0.8, 0.8, 0.11);
+    rightMon.group.rotation.y = -0.28;
     deskGroup.add(rightMon.group);
     activeControllables.push(rightMon);
+  } else if (isArchive) {
+    // BILIK 5 (Kewangan, Kajian & MCP — Mira): Dwi-Monitor Analitik Kewangan & MCP!
+    const leftFin = createMonitorMesh({
+      width: 0.74,
+      height: 0.44,
+      activeColor: 0x8b5cf6,
+    });
+    leftFin.group.position.set(-0.22, 0.8, 0.18);
+    leftFin.group.rotation.y = 0.15;
+    deskGroup.add(leftFin.group);
+    activeControllables.push(leftFin);
 
-    // Mikrofon kondenser mini di meja studio
-    const micBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.065, 0.075, 0.025, 10),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 })
-    );
-    micBase.position.set(-0.82, 0.81, -0.05);
-    const micStem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.014, 0.014, 0.18, 8),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5 })
-    );
-    micStem.position.set(-0.82, 0.9, -0.05);
-    const micHead = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.042, 0.07, 6, 10),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35 })
-    );
-    micHead.position.set(-0.82, 1.02, -0.05);
-    deskGroup.add(micBase, micStem, micHead);
+    const rightFin = createMonitorMesh({
+      width: 0.74,
+      height: 0.44,
+      activeColor: 0x10b981,
+    });
+    rightFin.group.position.set(0.54, 0.8, 0.16);
+    rightFin.group.rotation.y = -0.15;
+    deskGroup.add(rightFin.group);
+    activeControllables.push(rightFin);
   } else if (isPersonal) {
     // BILIK 3 (Personal): Monitor Skrin Lebar (Ultrawide) minimalis + kaki bingkai emas lembut
     const ultrawideMon = createMonitorMesh({
@@ -583,11 +653,11 @@ function createDeskUnit(config) {
   chairGroup.position.set(config.workSeat.x, 0, config.workSeat.z);
 
   const chairFabric = new THREE.MeshStandardMaterial({
-    color: isPersonal ? PERSONAL_PALETTE.sage : 0x475569,
-    roughness: 0.8,
+    color: isBoss ? 0x1e293b : isPersonal ? PERSONAL_PALETTE.sage : 0x475569,
+    roughness: isBoss ? 0.48 : 0.8,
   });
 
-  const chairBaseMat = isPersonal && goldMat ? goldMat : legMat;
+  const chairBaseMat = (isPersonal || isBoss) && goldMat ? goldMat : legMat;
 
   const chairStem = new THREE.Mesh(
     new THREE.CylinderGeometry(0.044, 0.044, 0.35, 8),
@@ -640,7 +710,321 @@ function createDeskUnit(config) {
 }
 
 /**
- * BILIK 1 (Markas SRM): Kabinet Fail Rasmi (2 unit bersebelahan dinding kiri).
+ * SUITE EKSEKUTIF BOSS BESAR: Karpet Eksekutif + Kabinet Credenza + Trofi Emas.
+ */
+function createBossSuiteFurnishings() {
+  const group = new THREE.Group();
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    roughness: 0.28,
+    metalness: 0.72,
+  });
+
+  // Karpet eksekutif berbingkai emas di bawah meja Boss Besar
+  const rug = new THREE.Mesh(
+    new THREE.BoxGeometry(3.9, 0.016, 3.2),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92 })
+  );
+  rug.position.set(-9.75, 0.024, -4.9);
+  rug.receiveShadow = true;
+  group.add(rug);
+
+  const rugBorder = new THREE.Mesh(
+    new THREE.BoxGeometry(3.62, 0.018, 2.92),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.92 })
+  );
+  rugBorder.position.set(-9.75, 0.026, -4.9);
+  rugBorder.receiveShadow = true;
+  group.add(rugBorder);
+
+  // Kabinet buku & pameran eksekutif di sisi kiri dinding (x = -12.35, z = -4.8)
+  const credenza = new THREE.Group();
+  credenza.position.set(-12.35, 0, -4.8);
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2a22, roughness: 0.45 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.12, 2.35), woodMat);
+  body.position.y = 0.56;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  credenza.add(body);
+
+  // Trofi emas kepimpinan di atas kabinet
+  const trophyBase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.08, 0.22),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35 })
+  );
+  trophyBase.position.set(0, 1.16, -0.58);
+  const trophyCup = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.045, 0.24, 12), goldMat);
+  trophyCup.position.set(0, 1.32, -0.58);
+  trophyCup.castShadow = true;
+  credenza.add(trophyBase, trophyCup);
+
+  // Fail strategik tersusun di atas credenza
+  [0x2563eb, 0xf59e0b, 0x10b981, 0x8b5cf6, 0xeab308].forEach((c, idx) => {
+    const binder = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.3, 0.1),
+      new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 })
+    );
+    binder.position.set(0, 1.27, 0.15 + idx * 0.15);
+    binder.castShadow = true;
+    credenza.add(binder);
+  });
+
+  group.add(credenza);
+  return group;
+}
+
+/**
+ * BILIK MESYUARAT EKSEKUTIF (Dedicated 3D Boardroom):
+ * - Meja Persidangan Besar dengan pad Hologram & jalur LED dinamik
+ * - 6 Kerusi Eksekutif tersusun luas mengelilingi meja
+ * - Skrin Pembentangan Pintar yang bercahaya hidup apabila mesyuarat bermula!
+ */
+function createExecutiveMeetingRoom() {
+  const group = new THREE.Group();
+  group.name = 'ExecutiveMeetingRoom';
+
+  const { centerX, centerZ, tableWidth, tableDepth, seats } = MEETING_ROOM_CONFIG;
+
+  // 1. Karpet Bilik Mesyuarat
+  const rug = new THREE.Mesh(
+    new THREE.BoxGeometry(6.3, 0.02, 5.1),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.94 })
+  );
+  rug.position.set(centerX, 0.014, centerZ);
+  rug.receiveShadow = true;
+  group.add(rug);
+
+  const rugInner = new THREE.Mesh(
+    new THREE.BoxGeometry(5.85, 0.022, 4.65),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.95 })
+  );
+  rugInner.position.set(centerX, 0.016, centerZ);
+  rugInner.receiveShadow = true;
+  group.add(rugInner);
+
+  // 2. Meja Persidangan Eksekutif
+  const table = new THREE.Group();
+  table.position.set(centerX, 0, centerZ);
+
+  const tableTopMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.36,
+    metalness: 0.18,
+  });
+  const tableTop = new THREE.Mesh(
+    new THREE.BoxGeometry(tableWidth, 0.09, tableDepth),
+    tableTopMat
+  );
+  tableTop.position.y = 0.76;
+  tableTop.castShadow = true;
+  tableTop.receiveShadow = true;
+  table.add(tableTop);
+
+  // Jalur LED sekeliling meja mesyuarat (bercahaya lebih terang bila mesyuarat aktif)
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.45,
+    roughness: 0.25,
+  });
+  const trimRing = new THREE.Mesh(
+    new THREE.BoxGeometry(tableWidth + 0.04, 0.032, tableDepth + 0.04),
+    trimMat
+  );
+  trimRing.position.y = 0.755;
+  table.add(trimRing);
+
+  // Tapak kaki tengah kembar moden
+  const pedestalMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.4,
+    metalness: 0.5,
+  });
+  [-1.05, 1.05].forEach((px) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 0.88), pedestalMat);
+    leg.position.set(px, 0.36, 0);
+    leg.castShadow = true;
+    leg.receiveShadow = true;
+    table.add(leg);
+  });
+
+  // Pad Projektor Hologram Tengah Meja
+  const holoPad = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.46, 0.52, 0.03, 28),
+    new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.28,
+      metalness: 0.6,
+    })
+  );
+  holoPad.position.y = 0.815;
+  table.add(holoPad);
+
+  const holoCoreMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.6,
+    roughness: 0.2,
+  });
+  const holoLens = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.24, 0.034, 24),
+    holoCoreMat
+  );
+  holoLens.position.y = 0.82;
+  table.add(holoLens);
+
+  // Teko kopi & cawan mesyuarat + komputer riba kecil di atas meja persidangan
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.02, 0.36),
+    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4 })
+  );
+  tray.position.set(1.28, 0.815, 0);
+  const carafe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.08, 0.22, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.25 })
+  );
+  carafe.position.set(1.28, 0.93, -0.06);
+  const cup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.042, 0.036, 0.08, 10),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+  );
+  cup.position.set(1.38, 0.86, 0.09);
+  table.add(tray, carafe, cup);
+
+  // Buku nota & pen untuk Boss di kepala meja kiri
+  const bossFolder = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.022, 0.42),
+    new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 })
+  );
+  bossFolder.position.set(-1.38, 0.816, 0);
+  table.add(bossFolder);
+
+  group.add(table);
+
+  // 3. 6 Kerusi Persidangan Ergonomik (mengikut koordinat tepat MEETING_ROOM_CONFIG.seats)
+  const chairBaseMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    metalness: 0.5,
+    roughness: 0.35,
+  });
+  seats.forEach((s, idx) => {
+    const isBossChair = idx === 0;
+    const seatMat = new THREE.MeshStandardMaterial({
+      color: isBossChair ? 0x1e293b : 0x334155,
+      roughness: 0.72,
+    });
+    const chair = new THREE.Group();
+    chair.position.set(s.x, 0, s.z);
+    chair.rotation.y = s.rotY;
+
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.34, 8), chairBaseMat);
+    stem.position.y = 0.2;
+    const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 12), chairBaseMat);
+    baseRing.position.y = 0.04;
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.52), seatMat);
+    cushion.position.y = 0.4;
+    cushion.castShadow = true;
+    const back = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, isBossChair ? 0.58 : 0.46, 0.08),
+      seatMat
+    );
+    back.position.set(0, isBossChair ? 0.72 : 0.66, -0.23);
+    back.castShadow = true;
+    chair.add(stem, baseRing, cushion, back);
+
+    if (isBossChair) {
+      const goldBand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.04, 0.09),
+        new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.7, roughness: 0.3 })
+      );
+      goldBand.position.set(0, 0.94, -0.23);
+      chair.add(goldBand);
+    }
+
+    group.add(chair);
+  });
+
+  // 4. Skrin Pembentangan Pintar Bilik Mesyuarat di dinding kaca kiri (x = -6.78, z = 4.75, menghadap +X)
+  const screenGroup = new THREE.Group();
+  screenGroup.position.set(-6.78, 0, centerZ);
+
+  const stand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.95, 0.6),
+    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.4 })
+  );
+  stand.position.y = 0.475;
+  stand.castShadow = true;
+  screenGroup.add(stand);
+
+  const bezel = new THREE.Mesh(
+    new THREE.BoxGeometry(0.1, 1.5, 2.75),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32 })
+  );
+  bezel.position.set(0.02, 1.68, 0);
+  bezel.castShadow = true;
+  screenGroup.add(bezel);
+
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.35,
+    roughness: 0.2,
+  });
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 1.32), screenMat);
+  screenFace.rotation.y = Math.PI / 2;
+  screenFace.position.set(0.076, 1.68, 0);
+  screenGroup.add(screenFace);
+
+  // Bar carta slaid animasi di atas skrin pembentangan
+  const chartBars = [];
+  const barColors = [0x38bdf8, 0xfacc15, 0x34d399, 0xa78bfa, 0xfb923c];
+  barColors.forEach((col, i) => {
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.015, 0.55, 0.28),
+      new THREE.MeshStandardMaterial({
+        color: col,
+        emissive: col,
+        emissiveIntensity: 0.55,
+      })
+    );
+    bar.position.set(0.09, 1.52, -0.82 + i * 0.41);
+    screenGroup.add(bar);
+    chartBars.push(bar);
+  });
+
+  group.add(screenGroup);
+
+  let activeMode = null;
+
+  return {
+    group,
+    setMeetingActive(mode) {
+      activeMode = mode || null;
+      const color = activeMode === 'research' ? 0xa855f7 : 0x38bdf8;
+      trimMat.color.setHex(color);
+      trimMat.emissive.setHex(color);
+      holoCoreMat.color.setHex(color);
+      holoCoreMat.emissive.setHex(color);
+      screenMat.emissive.setHex(activeMode ? color : 0x0284c7);
+      screenMat.emissiveIntensity = activeMode ? 0.78 : 0.32;
+    },
+    update(elapsedTime) {
+      const pulse = activeMode ? 0.85 + Math.sin(elapsedTime * 4.5) * 0.3 : 0.35;
+      trimMat.emissiveIntensity = pulse;
+      holoCoreMat.emissiveIntensity = activeMode ? 1.15 + Math.sin(elapsedTime * 5) * 0.35 : 0.45;
+      chartBars.forEach((bar, i) => {
+        const speed = activeMode ? 3.2 : 0.7;
+        const scaleY = 0.55 + Math.abs(Math.sin(elapsedTime * speed + i * 1.1)) * (activeMode ? 0.85 : 0.35);
+        bar.scale.y = scaleY;
+      });
+    },
+  };
+}
+
+/**
+ * BILIK 1 (Aiman — Logistik, Inventori & Dokumentasi SRM):
+ * Kabinet fail rasmi + Rak Inventori Peralatan Kelab berlabel.
  */
 function createSrmFileCabinets() {
   const group = new THREE.Group();
@@ -659,59 +1043,84 @@ function createSrmFileCabinets() {
     metalness: 0.35,
   });
 
-  [-5.5, -4.45].forEach((cz) => {
-    const cab = new THREE.Group();
-    cab.position.set(-9.35, 0, cz);
+  // Kabinet fail rasmi SRM (x = -5.85, z = -6.0)
+  const cab = new THREE.Group();
+  cab.position.set(-5.85, 0, -6.0);
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.38, 0.88), bodyMat);
-    body.position.y = 0.69;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    cab.add(body);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.38, 0.9), bodyMat);
+  body.position.y = 0.69;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  cab.add(body);
 
-    [0.24, 0.68, 1.12].forEach((dy) => {
-      const face = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.38, 0.78),
-        drawerFrontMat
-      );
-      face.position.set(0.37, dy, 0);
-      cab.add(face);
-
-      const handle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.04, 0.24),
-        handleMat
-      );
-      handle.position.set(0.4, dy + 0.06, 0);
-      cab.add(handle);
-    });
-
-    // Kotak fail warna biru di atas kabinet
-    const binder = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.28, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.65 })
-    );
-    binder.position.set(-0.05, 1.52, -0.18);
-    binder.castShadow = true;
-    cab.add(binder);
-
-    group.add(cab);
+  [0.24, 0.68, 1.12].forEach((dy) => {
+    const face = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.38, 0.78), drawerFrontMat);
+    face.position.set(0.37, dy, 0);
+    cab.add(face);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.24), handleMat);
+    handle.position.set(0.4, dy + 0.06, 0);
+    cab.add(handle);
   });
+  group.add(cab);
+
+  // Rak Inventori Peralatan Kelab (x = -5.85, z = -4.35) dengan kotak gear & walkie-talkie
+  const invRack = new THREE.Group();
+  invRack.position.set(-5.85, 0, -4.35);
+
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.4 });
+  [[-0.3, -0.72], [0.3, -0.72], [-0.3, 0.72], [0.3, 0.72]].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.85, 0.05), metalMat);
+    post.position.set(px, 0.925, pz);
+    post.castShadow = true;
+    invRack.add(post);
+  });
+
+  [0.14, 0.72, 1.3, 1.82].forEach((sy, level) => {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.045, 1.48), bodyMat);
+    plank.position.y = sy;
+    plank.receiveShadow = true;
+    invRack.add(plank);
+
+    if (level < 3) {
+      const crateColors = [0x2563eb, 0x0ea5e9, 0xf59e0b];
+      [-0.38, 0.36].forEach((cz, idx) => {
+        const crate = new THREE.Mesh(
+          new THREE.BoxGeometry(0.44, 0.32, 0.56),
+          new THREE.MeshStandardMaterial({
+            color: crateColors[(level + idx) % crateColors.length],
+            roughness: 0.65,
+          })
+        );
+        crate.position.set(0, sy + 0.18, cz);
+        crate.castShadow = true;
+        invRack.add(crate);
+
+        const label = new THREE.Mesh(
+          new THREE.BoxGeometry(0.02, 0.09, 0.24),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
+        );
+        label.position.set(0.225, sy + 0.2, cz);
+        invRack.add(label);
+      });
+    }
+  });
+  group.add(invRack);
 
   return group;
 }
 
 /**
- * BILIK 2 (Operasi SJK 2.0): Meja sisi logistik & kotak fail program SJK 2.0.
+ * BILIK 2 (Haziq — Pengurus Projek SJK 2.0): Meja laporan kemajuan & menara fasa SJK 2.0.
  */
 function createSjkProjectSideTable() {
   const group = new THREE.Group();
-  group.position.set(2.45, 0, -5.85);
+  group.position.set(0.76, 0, -5.05);
 
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0xe6caa4,
     roughness: 0.62,
   });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.68, 0.72), woodMat);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 1.45), woodMat);
   base.position.y = 0.34;
   base.castShadow = true;
   base.receiveShadow = true;
@@ -720,12 +1129,23 @@ function createSjkProjectSideTable() {
   const boxColors = [0xf59e0b, 0x3b82f6, 0x10b981];
   boxColors.forEach((col, idx) => {
     const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.26, 0.42),
+      new THREE.BoxGeometry(0.42, 0.26, 0.32),
       new THREE.MeshStandardMaterial({ color: col, roughness: 0.68 })
     );
-    box.position.set(-0.32 + idx * 0.32, 0.81, 0);
+    box.position.set(0, 0.81, -0.44 + idx * 0.42);
     box.castShadow = true;
     group.add(box);
+  });
+
+  // Penanda Fasa Projek (3 tiang kemajuan bercahaya)
+  [0.2, 0.36, 0.52].forEach((h, i) => {
+    const col = i === 0 ? 0x22c55e : i === 1 ? 0xf59e0b : 0x38bdf8;
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.045, h, 10),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.4 })
+    );
+    pillar.position.set(0.24, 0.68 + h / 2, -0.35 + i * 0.35);
+    group.add(pillar);
   });
 
   return group;
@@ -742,7 +1162,7 @@ function createPersonalRoomFurnishings() {
 
   // 1. Karpet Krim/Sage Minimalis di ruang kerja Personal
   const rugGroup = new THREE.Group();
-  rugGroup.position.set(6.7, 0, -4.65);
+  rugGroup.position.set(9.75, 0, -5.0);
 
   const rugOuter = new THREE.Mesh(
     new THREE.BoxGeometry(3.85, 0.016, 3.15),
@@ -784,7 +1204,7 @@ function createPersonalRoomFurnishings() {
 
   // 2. Rak Pameran Tinggi Minimalis (menghadap -X ke dalam Bilik 3)
   const shelf = new THREE.Group();
-  shelf.position.set(9.28, 0, -5.1);
+  shelf.position.set(12.35, 0, -5.25);
 
   const oakMat = new THREE.MeshStandardMaterial({
     color: PERSONAL_PALETTE.oak,
@@ -1224,150 +1644,158 @@ function createPersonalRoomFurnishings() {
   shelf.add(miniPot, miniPotRim, succulent);
 
   container.add(shelf);
+
+  // 3. Sudut Gim & Kesihatan Mini (Tikar Yoga + Rak Dumbbell + Botol Shaker) di (x = 11.45, z = -2.45)
+  const gymCorner = new THREE.Group();
+  gymCorner.position.set(11.45, 0, -2.45);
+
+  const yogaMat = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 0.024, 0.72),
+    new THREE.MeshStandardMaterial({ color: PERSONAL_PALETTE.sage, roughness: 0.88 })
+  );
+  yogaMat.position.set(-0.3, 0.024, 0.15);
+  yogaMat.receiveShadow = true;
+  gymCorner.add(yogaMat);
+
+  // Rak Dumbbell Mini di tepi dinding kanan
+  const rackMetal = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.35 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.2 });
+  const weightMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
+
+  const dbStand = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.52, 0.76), rackMetal);
+  dbStand.position.set(0.76, 0.26, -0.05);
+  dbStand.castShadow = true;
+  gymCorner.add(dbStand);
+
+  [0.32, 0.58].forEach((dy) => {
+    [-0.22, 0.12].forEach((dz) => {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.24, 8), chromeMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0.74, dy, dz);
+      const w1 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 10), weightMat);
+      w1.rotation.z = Math.PI / 2;
+      w1.position.set(0.64, dy, dz);
+      const w2 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 10), weightMat);
+      w2.rotation.z = Math.PI / 2;
+      w2.position.set(0.84, dy, dz);
+      gymCorner.add(bar, w1, w2);
+    });
+  });
+
+  // Botol shaker protein di atas rak
+  const shaker = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.048, 0.044, 0.18, 10),
+    new THREE.MeshStandardMaterial({ color: 0x34d399, roughness: 0.35 })
+  );
+  shaker.position.set(0.72, 0.62, 0.28);
+  gymCorner.add(shaker);
+
+  container.add(gymCorner);
   return container;
 }
 
 /**
- * BILIK 4 (Studio Kandungan): Ring Light, Softbox, dan Tripod Kamera.
+ * BILIK 4 (Lina — Makmal Kod, Debugging, Rangkaian & Sistem):
+ * Rak Pelayan (Server Rack) dengan LED berkelip animasi + Konsol Router & Switch Rangkaian.
  */
 function createStudioEquipment() {
   const group = new THREE.Group();
   const darkMetal = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.4,
-    metalness: 0.45,
+    color: 0x0f172a,
+    roughness: 0.36,
+    metalness: 0.52,
   });
 
-  const makeTripodBase = (parent, height = 1.65) => {
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.03, height, 8),
-      darkMetal
+  // 1. Menara Rak Server (Server Rack Tower) di (-12.3, 0, 6.45)
+  const serverRack = new THREE.Group();
+  serverRack.position.set(-12.3, 0, 6.45);
+
+  const rackBody = new THREE.Mesh(new THREE.BoxGeometry(0.78, 2.05, 0.92), darkMetal);
+  rackBody.position.y = 1.025;
+  rackBody.castShadow = true;
+  rackBody.receiveShadow = true;
+  serverRack.add(rackBody);
+
+  const serverLeds = [];
+  for (let u = 0; u < 6; u += 1) {
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03, 0.2, 0.78),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 })
     );
-    pole.position.y = height / 2 + 0.2;
-    pole.castShadow = true;
-    parent.add(pole);
+    blade.position.set(0.39, 0.28 + u * 0.29, 0);
+    serverRack.add(blade);
 
-    for (let i = 0; i < 3; i++) {
-      const ang = (i * Math.PI * 2) / 3;
-      const leg = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 0.65, 6),
-        darkMetal
-      );
-      leg.position.set(Math.sin(ang) * 0.18, 0.24, Math.cos(ang) * 0.18);
-      leg.rotation.z = -Math.sin(ang) * 0.55;
-      leg.rotation.x = Math.cos(ang) * 0.55;
-      leg.castShadow = true;
-      parent.add(leg);
-    }
+    [-0.24, -0.06, 0.14].forEach((lz, j) => {
+      const col = j === 0 ? 0x22c55e : j === 1 ? 0x38bdf8 : 0xf59e0b;
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: col,
+        emissive: col,
+        emissiveIntensity: 0.9,
+      });
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, 0.055), ledMat);
+      led.position.set(0.41, 0.28 + u * 0.29, lz);
+      serverRack.add(led);
+      serverLeds.push({ mat: ledMat, phase: u * 1.3 + j * 2.1 });
+    });
+  }
+  group.add(serverRack);
+
+  // 2. Konsol Switch & Router Rangkaian dwi-antena di (-12.3, 0, 2.95)
+  const netConsole = new THREE.Group();
+  netConsole.position.set(-12.3, 0, 2.95);
+
+  const table = new THREE.Mesh(
+    new THREE.BoxGeometry(0.66, 0.72, 1.15),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
+  );
+  table.position.y = 0.36;
+  table.castShadow = true;
+  netConsole.add(table);
+
+  const router = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.52), darkMetal);
+  router.position.set(0, 0.765, 0);
+  netConsole.add(router);
+
+  [-0.2, 0.2].forEach((az) => {
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.34, 8), darkMetal);
+    ant.position.set(-0.1, 0.96, az);
+    ant.rotation.z = 0.14;
+    netConsole.add(ant);
+  });
+
+  const netLedMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.0,
+  });
+  const netBar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 0.38), netLedMat);
+  netBar.position.set(0.165, 0.765, 0);
+  netConsole.add(netBar);
+  serverLeds.push({ mat: netLedMat, phase: 0.5 });
+
+  group.add(netConsole);
+
+  return {
+    group,
+    update(elapsedTime) {
+      serverLeds.forEach((item) => {
+        item.mat.emissiveIntensity =
+          0.35 + (Math.sin(elapsedTime * 5.2 + item.phase) > 0.1 ? 0.95 : 0.1);
+      });
+    },
   };
-
-  // 1. Ring Light Studio di (-5.15, 0, 5.75) menghadap meja studio
-  const ringLight = new THREE.Group();
-  ringLight.position.set(-5.15, 0, 5.75);
-  ringLight.rotation.y = -0.6;
-  makeTripodBase(ringLight, 1.55);
-
-  const ringGlow = new THREE.Mesh(
-    new THREE.TorusGeometry(0.28, 0.038, 12, 28),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xfef9c3,
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
-    })
-  );
-  ringGlow.position.y = 2.02;
-  ringLight.add(ringGlow);
-
-  // Pemegang telefon di tengah ring light
-  const phoneHolder = new THREE.Mesh(
-    new THREE.BoxGeometry(0.09, 0.16, 0.03),
-    darkMetal
-  );
-  phoneHolder.position.y = 2.0;
-  ringLight.add(phoneHolder);
-  group.add(ringLight);
-
-  // 2. Softbox Lampu Studio di (-8.75, 0, 6.0) menghadap meja studio
-  const softbox = new THREE.Group();
-  softbox.position.set(-8.75, 0, 6.0);
-  softbox.rotation.y = 0.65;
-  makeTripodBase(softbox, 1.7);
-
-  const boxBack = new THREE.Mesh(
-    new THREE.ConeGeometry(0.45, 0.36, 4),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 })
-  );
-  boxBack.position.set(0, 2.05, 0.12);
-  boxBack.rotation.x = Math.PI / 2;
-  boxBack.rotation.y = Math.PI / 4;
-  boxBack.castShadow = true;
-  softbox.add(boxBack);
-
-  const diffuser = new THREE.Mesh(
-    new THREE.BoxGeometry(0.62, 0.62, 0.04),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xe0f2fe,
-      emissiveIntensity: 0.78,
-      roughness: 0.3,
-    })
-  );
-  diffuser.position.set(0, 2.05, -0.05);
-  softbox.add(diffuser);
-  group.add(softbox);
-
-  // 3. Tripod Kamera di (-6.85, 0, 6.45) menghadap -Z ke arah meja & studio
-  const camTripod = new THREE.Group();
-  camTripod.position.set(-6.85, 0, 6.45);
-  makeTripodBase(camTripod, 1.25);
-
-  const camBody = new THREE.Mesh(
-    new THREE.BoxGeometry(0.26, 0.18, 0.18),
-    darkMetal
-  );
-  camBody.position.set(0, 1.54, 0);
-  camBody.castShadow = true;
-  camTripod.add(camBody);
-
-  const camLens = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.068, 0.075, 0.18, 14),
-    new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.25,
-      metalness: 0.6,
-    })
-  );
-  camLens.rotation.x = Math.PI / 2;
-  camLens.position.set(0, 1.54, -0.15);
-  camTripod.add(camLens);
-
-  const recLed = new THREE.Mesh(
-    new THREE.SphereGeometry(0.018, 8, 8),
-    new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xef4444,
-      emissiveIntensity: 1.0,
-    })
-  );
-  recLed.position.set(0.09, 1.6, -0.095);
-  camTripod.add(recLed);
-
-  group.add(camTripod);
-
-  return group;
 }
 
 /**
- * BILIK 5 (Suntingan & Arkib Media): Skrin Tontonan Besar & Rak Simpanan Media.
+ * BILIK 5 (Mira — Kajian Pantas, Kewangan, Bajet & Integrasi MCP):
+ * Papan Pemuka Kewangan & Carta Langsung + Menara Hab Integrasi MCP/API.
  */
 function createArchiveRoomEquipment() {
   const group = new THREE.Group();
 
-  // 1. Konsol & Skrin Tontonan Besar (Large Preview Screen) di belakang Bilik 5 (x=7.9, z=2.0)
-  // Menghadap +Z supaya jelas dilihat dari kamera isometrik!
+  // 1. Konsol & Skrin Papan Pemuka Kewangan/KPI (x = 11.1, z = 2.02)
   const screenStation = new THREE.Group();
-  screenStation.position.set(7.9, 0, 2.02);
+  screenStation.position.set(11.1, 0, 2.02);
 
   const consoleTable = new THREE.Mesh(
     new THREE.BoxGeometry(2.55, 0.52, 0.58),
@@ -1394,9 +1822,9 @@ function createArchiveRoomEquipment() {
   screenStation.add(tvBezel);
 
   const previewScreenMat = new THREE.MeshStandardMaterial({
-    color: 0x6366f1,
-    emissive: 0x8b5cf6,
-    emissiveIntensity: 0.45,
+    color: 0x1e1b4b,
+    emissive: 0x4c1d95,
+    emissiveIntensity: 0.48,
     roughness: 0.22,
   });
   const previewScreen = new THREE.Mesh(
@@ -1406,88 +1834,84 @@ function createArchiveRoomEquipment() {
   previewScreen.position.set(0, 1.48, 0.025);
   screenStation.add(previewScreen);
 
-  // Bar garis masa suntingan video hiasan di bawah skrin tontonan
-  const timelineTracks = [
-    { x: -0.45, y: 1.06, w: 0.9, color: 0x38bdf8 },
-    { x: 0.45, y: 1.06, w: 0.72, color: 0x34d399 },
-    { x: -0.1, y: 0.96, w: 1.45, color: 0xf472b6 },
+  // Bar carta kewangan & pertumbuhan bajet di skrin Mira
+  const finBars = [
+    { x: -0.78, h: 0.34, color: 0x34d399 },
+    { x: -0.42, h: 0.52, color: 0x10b981 },
+    { x: -0.06, h: 0.44, color: 0x38bdf8 },
+    { x: 0.3, h: 0.68, color: 0xa78bfa },
+    { x: 0.66, h: 0.82, color: 0xfacc15 },
   ];
-  timelineTracks.forEach((tr) => {
+  finBars.forEach((b) => {
     const bar = new THREE.Mesh(
-      new THREE.BoxGeometry(tr.w, 0.055, 0.01),
+      new THREE.BoxGeometry(0.24, b.h, 0.015),
       new THREE.MeshStandardMaterial({
-        color: tr.color,
-        emissive: tr.color,
-        emissiveIntensity: 0.35,
+        color: b.color,
+        emissive: b.color,
+        emissiveIntensity: 0.6,
       })
     );
-    bar.position.set(tr.x, tr.y, 0.032);
+    bar.position.set(b.x, 1.02 + b.h / 2, 0.032);
     screenStation.add(bar);
   });
 
   group.add(screenStation);
 
-  // 2. Rak Simpanan Media (Storage Rack) di sebelah kanan Bilik 5 (x=9.32, z=4.95)
+  // 2. Menara Hab Integrasi MCP / API & Rak Fail Kewangan di (x = 12.35, z = 5.45)
   const rack = new THREE.Group();
-  rack.position.set(9.32, 0, 4.95);
+  rack.position.set(12.35, 0, 5.45);
 
   const rackMetal = new THREE.MeshStandardMaterial({
-    color: 0x475569,
-    roughness: 0.45,
-    metalness: 0.45,
+    color: 0x334155,
+    roughness: 0.4,
+    metalness: 0.5,
   });
   const shelfWood = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     roughness: 0.65,
   });
 
-  [
-    [-0.28, -0.92],
-    [0.28, -0.92],
-    [-0.28, 0.92],
-    [0.28, 0.92],
-  ].forEach(([px, pz]) => {
-    const post = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 2.0, 0.055),
-      rackMetal
-    );
+  [[-0.28, -0.9], [0.28, -0.9], [-0.28, 0.9], [0.28, 0.9]].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.055, 2.0, 0.055), rackMetal);
     post.position.set(px, 1.0, pz);
     post.castShadow = true;
     rack.add(post);
   });
 
+  const mcpLeds = [];
   [0.14, 0.72, 1.3, 1.88].forEach((sy, idx) => {
-    const shelf = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 0.05, 1.9),
-      shelfWood
-    );
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 1.86), shelfWood);
     shelf.position.y = sy;
     shelf.castShadow = true;
     shelf.receiveShadow = true;
     rack.add(shelf);
 
-    // Kotak arkib & bekas hard drive berwarna-warni di setiap tingkat rak
     if (idx < 3) {
-      const colors = [0x8b5cf6, 0x38bdf8, 0xf59e0b, 0x10b981];
+      const colors = [0x8b5cf6, 0x10b981, 0x38bdf8, 0xf59e0b];
       for (let b = 0; b < 3; b++) {
         const box = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.34, 0.46),
+          new THREE.BoxGeometry(0.44, 0.34, 0.46),
           new THREE.MeshStandardMaterial({
-            color: colors[(b + idx) % colors.length],
-            roughness: 0.68,
+            color: idx === 2 ? 0x1e293b : colors[(b + idx) % colors.length],
+            roughness: idx === 2 ? 0.35 : 0.65,
           })
         );
-        box.position.set(0, sy + 0.195, -0.58 + b * 0.58);
+        box.position.set(0, sy + 0.195, -0.56 + b * 0.56);
         box.castShadow = true;
         rack.add(box);
 
-        // Label putih kecil pada setiap kotak arkib
-        const lbl = new THREE.Mesh(
-          new THREE.BoxGeometry(0.02, 0.09, 0.22),
-          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
-        );
-        lbl.position.set(-0.215, sy + 0.21, -0.58 + b * 0.58);
+        // Nod lampu MCP bercahaya pada tingkat atas
+        const ledCol = idx === 2 ? 0xa78bfa : 0xffffff;
+        const ledMat = new THREE.MeshStandardMaterial({
+          color: ledCol,
+          emissive: idx === 2 ? 0x8b5cf6 : 0x000000,
+          emissiveIntensity: idx === 2 ? 0.9 : 0,
+          roughness: 0.4,
+        });
+        const lbl = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.08, 0.22), ledMat);
+        lbl.position.set(-0.225, sy + 0.21, -0.56 + b * 0.56);
         rack.add(lbl);
+        if (idx === 2) mcpLeds.push({ mat: ledMat, phase: b * 1.8 });
       }
     }
   });
@@ -1497,7 +1921,12 @@ function createArchiveRoomEquipment() {
   return {
     group,
     setActive(isActive) {
-      previewScreenMat.emissiveIntensity = isActive ? 0.75 : 0.22;
+      previewScreenMat.emissiveIntensity = isActive ? 0.85 : 0.35;
+    },
+    update(elapsedTime) {
+      mcpLeds.forEach((item) => {
+        item.mat.emissiveIntensity = 0.55 + Math.sin(elapsedTime * 3.8 + item.phase) * 0.45;
+      });
     },
   };
 }
@@ -1533,8 +1962,9 @@ function createCentralLoungeArea() {
   rugInner.receiveShadow = true;
   lounge.add(rugInner);
 
-  // 2. Sofa Besar Bentuk L (L-Shaped Sofa)
+  // 2. Sofa Besar Bentuk L (digerakkan ke Zon Rehat Tengah x = +3.8)
   const sofa = new THREE.Group();
+  sofa.position.set(3.7, 0, 0.08);
   const sofaFabric = new THREE.MeshStandardMaterial({
     color: 0x5c7c99,
     roughness: 0.85,
@@ -1548,127 +1978,101 @@ function createCentralLoungeArea() {
     roughness: 0.68,
   });
 
-  // Sayap Belakang Sofa (sepanjang X: x = -2.95 .. +1.65 -> lebar 4.6, pusat x = -0.65, z = 2.68)
+  // Sayap Belakang Sofa (3 tempat duduk: Aiman 2.1, Haziq 3.25, Aina 4.4)
   const backWingBase = new THREE.Mesh(
-    new THREE.BoxGeometry(4.6, 0.24, 1.12),
+    new THREE.BoxGeometry(4.2, 0.24, 1.1),
     sofaFabric
   );
-  backWingBase.position.set(-0.65, 0.24, 2.68);
+  backWingBase.position.set(-0.55, 0.24, 2.68);
   backWingBase.castShadow = true;
   backWingBase.receiveShadow = true;
   sofa.add(backWingBase);
 
   const backWingRest = new THREE.Mesh(
-    new THREE.BoxGeometry(4.6, 0.78, 0.26),
+    new THREE.BoxGeometry(4.2, 0.78, 0.26),
     sofaFabric
   );
-  backWingRest.position.set(-0.65, 0.72, 2.24);
+  backWingRest.position.set(-0.55, 0.72, 2.24);
   backWingRest.castShadow = true;
   backWingRest.receiveShadow = true;
   sofa.add(backWingRest);
 
-  // Sandaran tangan hujung kanan sayap belakang
   const rightArm = new THREE.Mesh(
-    new THREE.BoxGeometry(0.26, 0.56, 1.12),
+    new THREE.BoxGeometry(0.24, 0.56, 1.1),
     sofaFabric
   );
-  rightArm.position.set(1.52, 0.56, 2.68);
+  rightArm.position.set(1.42, 0.56, 2.68);
   rightArm.castShadow = true;
   sofa.add(rightArm);
 
-  // 3 Kusyen duduk jelas untuk Aiman (-1.55), Haziq (-0.35), Aina (0.85)
-  [-1.55, -0.35, 0.85].forEach((cx) => {
+  [-1.6, -0.45, 0.7].forEach((cx) => {
     const cushion = new THREE.Mesh(
-      new THREE.BoxGeometry(1.14, 0.16, 0.88),
+      new THREE.BoxGeometry(1.1, 0.16, 0.86),
       sofaCushionMat
     );
-    cushion.position.set(cx, 0.43, 2.76);
+    cushion.position.set(cx, 0.43, 2.75);
     cushion.castShadow = true;
     cushion.receiveShadow = true;
     sofa.add(cushion);
   });
 
-  // Sayap Sisi Kiri Sofa (sepanjang Z: z = 3.24 .. 6.18 -> panjang 2.94, pusat z = 4.71, x = -2.42)
+  // Sayap Sisi Kiri Sofa (2 tempat duduk: Lina 4.2, Mira 5.4)
   const sideWingBase = new THREE.Mesh(
-    new THREE.BoxGeometry(1.12, 0.24, 2.98),
+    new THREE.BoxGeometry(1.08, 0.24, 2.94),
     sofaFabric
   );
-  sideWingBase.position.set(-2.42, 0.24, 4.71);
+  sideWingBase.position.set(-2.22, 0.24, 4.71);
   sideWingBase.castShadow = true;
   sideWingBase.receiveShadow = true;
   sofa.add(sideWingBase);
 
   const sideWingRest = new THREE.Mesh(
-    new THREE.BoxGeometry(0.26, 0.78, 4.06),
+    new THREE.BoxGeometry(0.26, 0.78, 4.02),
     sofaFabric
   );
-  sideWingRest.position.set(-2.85, 0.72, 4.17);
+  sideWingRest.position.set(-2.64, 0.72, 4.17);
   sideWingRest.castShadow = true;
   sideWingRest.receiveShadow = true;
   sofa.add(sideWingRest);
 
-  // Sandaran tangan hujung depan sayap kiri
   const frontArm = new THREE.Mesh(
-    new THREE.BoxGeometry(1.12, 0.56, 0.26),
+    new THREE.BoxGeometry(1.08, 0.56, 0.26),
     sofaFabric
   );
-  frontArm.position.set(-2.42, 0.56, 6.08);
+  frontArm.position.set(-2.22, 0.56, 6.08);
   frontArm.castShadow = true;
   sofa.add(frontArm);
 
-  // 2 Kusyen duduk jelas untuk Lina (z=4.15) dan Mira (z=5.35)
-  [4.15, 5.35].forEach((cz) => {
+  [4.12, 5.32].forEach((cz) => {
     const cushion = new THREE.Mesh(
-      new THREE.BoxGeometry(0.88, 0.16, 1.14),
+      new THREE.BoxGeometry(0.84, 0.16, 1.12),
       sofaCushionMat
     );
-    cushion.position.set(-2.34, 0.43, cz);
+    cushion.position.set(-2.14, 0.43, cz);
     cushion.castShadow = true;
     cushion.receiveShadow = true;
     sofa.add(cushion);
   });
 
-  // Kaki kayu sofa L
-  [
-    [-2.85, 2.25],
-    [1.52, 2.25],
-    [1.52, 3.12],
-    [-2.85, 6.05],
-    [-1.96, 6.05],
-    [-1.96, 3.24],
-  ].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044, 0.032, 0.14, 8),
-      woodLegMat
-    );
-    leg.position.set(lx, 0.07, lz);
-    leg.castShadow = true;
-    sofa.add(leg);
-  });
-
-  // Bantal hiasan warna-warni comel di sofa L
-  const pillows = [
-    { x: -2.42, z: 2.55, color: 0xfde68a, ry: 0.7 },
-    { x: 1.24, z: 2.52, color: PERSONAL_PALETTE.sageSoft, ry: -0.25 },
-    { x: -2.55, z: 5.75, color: 0xa7f3d0, ry: 0.28 },
-  ];
-  pillows.forEach((p) => {
-    const pil = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.3, 0.15),
-      new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.9 })
-    );
-    pil.position.set(p.x, 0.67, p.z);
-    pil.rotation.y = p.ry;
-    pil.rotation.x = -0.14;
-    pil.castShadow = true;
-    sofa.add(pil);
-  });
+  // Kerusi Lengan Eksekutif Boss Besar di sudut kanan Lounge (x = 5.55, z = 2.85)
+  const bossChair = new THREE.Group();
+  bossChair.position.set(5.55, 0, 2.85);
+  bossChair.rotation.y = -Math.PI / 4;
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 });
+  const bcBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.28, 0.92), leatherMat);
+  bcBase.position.y = 0.26;
+  bcBase.castShadow = true;
+  const bcBack = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.22), leatherMat);
+  bcBack.position.set(0, 0.68, -0.35);
+  bcBack.castShadow = true;
+  bossChair.add(bcBase, bcBack);
+  lounge.add(bossChair);
 
   lounge.add(sofa);
 
-  // 3. Meja Kopi Moden di tengah ruang L (x = 0.25, z = 4.95)
+  // 3. Meja Kopi Moden di tengah ruang L (x = 3.85, z = 5.05)
   const coffeeTable = new THREE.Group();
-  coffeeTable.position.set(0.25, 0, 4.95);
+  coffeeTable.position.set(3.85, 0, 5.05);
 
   const tableTop = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.07, 1.05),
@@ -1721,9 +2125,9 @@ function createCentralLoungeArea() {
 
   lounge.add(coffeeTable);
 
-  // 4. Dispenser Air (Water Cooler) + Meja Cawan di sisi kanan Lounge (x = 2.95, z = 5.45)
+  // 4. Dispenser Air + Mesin Espresso di sisi kanan Lounge (x = 6.32, z = 5.8)
   const coolerGroup = new THREE.Group();
-  coolerGroup.position.set(2.95, 0, 5.45);
+  coolerGroup.position.set(6.32, 0, 5.8);
 
   const coolerBase = new THREE.Mesh(
     new THREE.BoxGeometry(0.56, 0.94, 0.56),
@@ -1755,19 +2159,27 @@ function createCentralLoungeArea() {
   coolerGroup.add(waterJug);
   lounge.add(coolerGroup);
 
-  // Kabinet pantri kecil bersebelahan dispenser air
+  // Kabinet pantri & mesin espresso bersebelahan dispenser air
   const pantryCabinet = new THREE.Mesh(
     new THREE.BoxGeometry(0.58, 0.85, 0.85),
     new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.62 })
   );
-  pantryCabinet.position.set(2.95, 0.425, 4.5);
+  pantryCabinet.position.set(6.32, 0.425, 4.82);
   pantryCabinet.castShadow = true;
   pantryCabinet.receiveShadow = true;
   lounge.add(pantryCabinet);
 
-  // Lampu lantai moden di sudut belakang kiri sofa L
+  const espressoMachine = new THREE.Mesh(
+    new THREE.BoxGeometry(0.34, 0.32, 0.34),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.45 })
+  );
+  espressoMachine.position.set(6.32, 1.01, 4.82);
+  espressoMachine.castShadow = true;
+  lounge.add(espressoMachine);
+
+  // Lampu lantai moden di sudut belakang kiri Lounge (x = 1.05, z = 2.0)
   const floorLamp = new THREE.Group();
-  floorLamp.position.set(-3.08, 0, 1.95);
+  floorLamp.position.set(1.05, 0, 2.0);
   const lampMetal = new THREE.MeshStandardMaterial({
     color: 0x334155,
     roughness: 0.4,
@@ -1802,7 +2214,7 @@ function createCentralLoungeArea() {
 }
 
 /**
- * Membina kesemua perabot Ibu Pejabat AI 5-Bilik + Zon Rehat Tengah.
+ * Membina kesemua perabot Ibu Pejabat AI 6-Staf + Bilik Mesyuarat Eksekutif + Zon Rehat Tengah.
  */
 export function buildFurniture() {
   const furnitureGroup = new THREE.Group();
@@ -1816,16 +2228,22 @@ export function buildFurniture() {
     desksById.set(cfg.id, deskUnit);
   });
 
-  // Perabot bertema khusus bagi kesemua 5 bilik
+  // Perabot bertema khusus bagi Suite Boss, Bilik Mesyuarat Eksekutif & kesemua 5 bilik pakar
+  furnitureGroup.add(createBossSuiteFurnishings());
+  const meetingRoom = createExecutiveMeetingRoom();
+  furnitureGroup.add(meetingRoom.group);
+
   furnitureGroup.add(createSrmFileCabinets());
   furnitureGroup.add(createSjkProjectSideTable());
   furnitureGroup.add(createPersonalRoomFurnishings());
-  furnitureGroup.add(createStudioEquipment());
+
+  const devLabEquip = createStudioEquipment();
+  furnitureGroup.add(devLabEquip.group);
 
   const archiveEquip = createArchiveRoomEquipment();
   furnitureGroup.add(archiveEquip.group);
 
-  // Zon Rehat Tengah (Sofa L, karpet, meja kopi, dispenser air)
+  // Zon Rehat Tengah (Sofa L, kerusi eksekutif Boss, meja kopi, dispenser & mesin espresso)
   furnitureGroup.add(createCentralLoungeArea());
 
   return {
@@ -1841,8 +2259,14 @@ export function buildFurniture() {
       const desk = desksById.get(characterId);
       if (desk) desk.setProcessing(isProcessing);
     },
+    setMeetingActive(mode) {
+      meetingRoom.setMeetingActive(mode);
+    },
     update(elapsedTime) {
       desksById.forEach((desk) => desk.update(elapsedTime));
+      meetingRoom.update(elapsedTime);
+      devLabEquip.update(elapsedTime);
+      archiveEquip.update(elapsedTime);
     },
   };
 }

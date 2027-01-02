@@ -31,164 +31,169 @@ function getExitToCorridor(px, pz) {
 
   // Barisan Bilik Atas (z < -1.2)
   if (pz < -1.2) {
-    // Bilik 1 — Markas SRM (x < -3.4)
-    if (px < -3.4) {
-      if (px < -7.8 && pz < -3.0) {
+    // Suite Eksekutif Boss Besar (x < -6.5) -> pintu di x = -7.6
+    if (px < -6.5) {
+      if (pz < -5.0) {
         return [
-          { x: -8.35, z: -2.7 },
-          { x: -4.6, z: -2.7 },
-          { x: -4.4, z: -1.2 },
-          { x: -4.4, z: 0.0 },
-        ];
-      }
-      if (pz < -4.9) {
-        return [
-          { x: -4.6, z: pz },
-          { x: -4.6, z: -2.7 },
-          { x: -4.4, z: -1.2 },
-          { x: -4.4, z: 0.0 },
+          { x: -7.6, z: pz },
+          { x: -7.6, z: -1.2 },
+          { x: -7.6, z: 0.0 },
         ];
       }
       return [
-        { x: -4.4, z: -1.2 },
-        { x: -4.4, z: 0.0 },
+        { x: -7.6, z: -2.6 },
+        { x: -7.6, z: -1.2 },
+        { x: -7.6, z: 0.0 },
       ];
     }
 
-    // Bilik 3 — Peribadi & Pengajian (x > 3.4)
-    if (px > 3.4) {
-      if (px > 7.8 && pz < -3.0) {
+    // Bilik 1 — Logistik & Inventori SRM (-6.5 <= x < 0.0) -> pintu di x = -1.15
+    if (px < 0.0) {
+      if (px < -4.7 && pz < -3.0) {
         return [
-          { x: 8.38, z: -2.85 },
-          { x: 4.6, z: -2.85 },
-          { x: 4.5, z: -1.2 },
-          { x: 4.5, z: 0.0 },
+          { x: -5.1, z: -2.8 },
+          { x: -1.15, z: -2.8 },
+          { x: -1.15, z: -1.2 },
+          { x: -1.15, z: 0.0 },
         ];
       }
-      if (pz < -4.95) {
+      if (pz < -5.0) {
         return [
-          { x: 4.6, z: pz },
-          { x: 4.6, z: -2.85 },
-          { x: 4.5, z: -1.2 },
-          { x: 4.5, z: 0.0 },
+          { x: -1.15, z: pz },
+          { x: -1.15, z: -1.2 },
+          { x: -1.15, z: 0.0 },
         ];
       }
       return [
-        { x: 4.5, z: -1.2 },
-        { x: 4.5, z: 0.0 },
+        { x: -1.15, z: -1.2 },
+        { x: -1.15, z: 0.0 },
       ];
     }
 
-    // Bilik 2 — Operasi SJK 2.0 (-3.4 <= x <= 3.4)
-    if (pz < -4.95) {
+    // Bilik 2 — Operasi Projek SJK 2.0 (0.0 <= x < 6.5) -> pintu di x = 5.3
+    if (px < 6.5) {
+      if (px < 2.0 && pz < -3.0) {
+        return [
+          { x: 1.55, z: -2.8 },
+          { x: 5.3, z: -2.8 },
+          { x: 5.3, z: -1.2 },
+          { x: 5.3, z: 0.0 },
+        ];
+      }
+      if (pz < -5.0) {
+        return [
+          { x: 5.3, z: pz },
+          { x: 5.3, z: -1.2 },
+          { x: 5.3, z: 0.0 },
+        ];
+      }
       return [
-        { x: 1.38, z: pz },
-        { x: 1.38, z: -2.8 },
-        { x: 0.0, z: -1.2 },
-        { x: 0.0, z: 0.0 },
+        { x: 5.3, z: -1.2 },
+        { x: 5.3, z: 0.0 },
       ];
     }
-    if (px < -1.2 && pz < -3.4) {
+
+    // Bilik 3 — Akademik, Gim & Kesihatan (x >= 6.5) -> pintu di x = 7.6
+    if (pz < -5.0) {
       return [
-        { x: -1.75, z: -2.8 },
-        { x: 0.0, z: -1.2 },
-        { x: 0.0, z: 0.0 },
-      ];
-    }
-    if (pz < -2.4 && px > 0.9) {
-      return [
-        { x: 1.38, z: -2.8 },
-        { x: 0.0, z: -1.2 },
-        { x: 0.0, z: 0.0 },
+        { x: 7.6, z: pz },
+        { x: 7.6, z: -1.2 },
+        { x: 7.6, z: 0.0 },
       ];
     }
     return [
-      { x: 0.0, z: -1.2 },
-      { x: 0.0, z: 0.0 },
+      { x: 7.6, z: -2.8 },
+      { x: 7.6, z: -1.2 },
+      { x: 7.6, z: 0.0 },
     ];
   }
 
-  // Barisan Bilik Bawah & Lounge Tengah (z > 1.2)
-  // Bilik 4 — Studio Kandungan (x < -3.6)
-  if (px < -3.6) {
-    if (pz > 5.45) {
+  // Barisan Bilik Bawah (z > 1.2)
+  // Bilik 4 — Makmal Kod & Sistem Lina (x < -7.0) -> pintu di x = -8.1
+  if (px < -7.0) {
+    if (pz > 5.4) {
       return [
-        { x: -4.45, z: 6.55 },
-        { x: -4.45, z: 4.95 },
-        { x: -4.7, z: 3.5 },
-        { x: -4.7, z: 1.2 },
-        { x: -4.7, z: 0.0 },
+        { x: -8.1, z: pz },
+        { x: -8.1, z: 1.2 },
+        { x: -8.1, z: 0.0 },
       ];
     }
-    if (pz > 3.7) {
+    if (pz > 2.8 && px < -8.6) {
       return [
-        { x: -4.7, z: 3.5 },
-        { x: -4.7, z: 1.2 },
-        { x: -4.7, z: 0.0 },
-      ];
-    }
-    if (pz > 2.8 && px < -5.5) {
-      return [
-        { x: -4.7, z: pz },
-        { x: -4.7, z: 1.2 },
-        { x: -4.7, z: 0.0 },
+        { x: -8.1, z: pz },
+        { x: -8.1, z: 1.2 },
+        { x: -8.1, z: 0.0 },
       ];
     }
     return [
-      { x: -4.7, z: 1.2 },
-      { x: -4.7, z: 0.0 },
+      { x: -8.1, z: 1.2 },
+      { x: -8.1, z: 0.0 },
     ];
   }
 
-  // Bilik 5 — Suntingan & Arkib Media (x > 3.6)
-  if (px > 3.6) {
-    if (px > 8.05 && pz > 3.25) {
+  // Bilik Mesyuarat Eksekutif (-7.0 <= x <= 0.6) -> pintu berganda di x = -3.2
+  if (px <= 0.6) {
+    if (pz > 5.6) {
+      const sideX = px < -3.2 ? -5.95 : -0.45;
       return [
-        { x: 8.55, z: 2.85 },
-        { x: 5.1, z: 2.85 },
-        { x: 4.7, z: 1.2 },
-        { x: 4.7, z: 0.0 },
-      ];
-    }
-    if (pz <= 3.25 && px > 5.4) {
-      return [
-        { x: 5.1, z: 2.85 },
-        { x: 4.7, z: 1.2 },
-        { x: 4.7, z: 0.0 },
-      ];
-    }
-    if (pz > 3.25 && px > 5.4) {
-      return [
-        { x: 4.7, z: pz },
-        { x: 4.7, z: 1.2 },
-        { x: 4.7, z: 0.0 },
+        { x: px, z: 6.75 },
+        { x: sideX, z: 6.75 },
+        { x: sideX, z: 2.35 },
+        { x: -3.2, z: 2.35 },
+        { x: -3.2, z: 1.2 },
+        { x: -3.2, z: 0.0 },
       ];
     }
     return [
-      { x: 4.7, z: 1.2 },
-      { x: 4.7, z: 0.0 },
+      { x: px, z: 2.35 },
+      { x: -3.2, z: 2.35 },
+      { x: -3.2, z: 1.2 },
+      { x: -3.2, z: 0.0 },
     ];
   }
 
-  // Zon Rehat Tengah (Lounge: -3.6 <= x <= 3.6)
-  if (px < -1.35 && pz > 3.9) {
+  // Bilik 5 — Kewangan, Kajian & Integrasi MCP Mira (x > 7.0) -> pintu di x = 8.1
+  if (px > 7.0) {
+    if (px > 11.2 && pz > 3.5) {
+      return [
+        { x: 11.55, z: 2.9 },
+        { x: 8.1, z: 2.9 },
+        { x: 8.1, z: 1.2 },
+        { x: 8.1, z: 0.0 },
+      ];
+    }
+    if (pz > 2.8 && px > 8.6) {
+      return [
+        { x: 8.1, z: pz },
+        { x: 8.1, z: 1.2 },
+        { x: 8.1, z: 0.0 },
+      ];
+    }
     return [
-      { x: -1.35, z: pz },
-      { x: -1.35, z: 3.75 },
-      { x: 2.25, z: 3.75 },
-      { x: 2.25, z: 0.0 },
+      { x: 8.1, z: 1.2 },
+      { x: 8.1, z: 0.0 },
     ];
   }
-  if (pz < 3.4) {
+
+  // Zon Rehat Tengah / Lounge (0.6 < x <= 7.0) -> laluan masuk di x = 5.55
+  if (px < 2.2 && pz > 3.9) {
     return [
-      { x: px, z: 3.75 },
-      { x: 2.25, z: 3.75 },
-      { x: 2.25, z: 0.0 },
+      { x: 2.35, z: pz },
+      { x: 2.35, z: 3.85 },
+      { x: 5.55, z: 3.85 },
+      { x: 5.55, z: 0.0 },
+    ];
+  }
+  if (pz < 3.4 && px < 5.0) {
+    return [
+      { x: px, z: 3.85 },
+      { x: 5.55, z: 3.85 },
+      { x: 5.55, z: 0.0 },
     ];
   }
   return [
-    { x: 2.25, z: 3.75 },
-    { x: 2.25, z: 0.0 },
+    { x: 5.55, z: 3.85 },
+    { x: 5.55, z: 0.0 },
   ];
 }
 
@@ -479,6 +484,74 @@ function buildChibiHead(config) {
     band.position.set(0, 0.05, 0.02);
     band.rotation.x = -0.15;
     headGroup.add(band);
+  } else if (config.accessory === 'boss_crown') {
+    // Cermin mata eksekutif + mahkota pin emas mini untuk Boss Besar
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xca8a04,
+      emissiveIntensity: 0.25,
+      roughness: 0.25,
+      metalness: 0.78,
+    });
+    const crownBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.095, 0.065, 6),
+      goldMat
+    );
+    crownBase.position.set(0, 0.305, 0.01);
+    crownBase.castShadow = true;
+    headGroup.add(crownBase);
+
+    for (let i = 0; i < 4; i += 1) {
+      const ang = (i * Math.PI) / 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.075, 5), goldMat);
+      spike.position.set(Math.cos(ang) * 0.085, 0.355, 0.01 + Math.sin(ang) * 0.085);
+      headGroup.add(spike);
+    }
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.3,
+      metalness: 0.55,
+    });
+    [-0.09, 0.09].forEach((gx) => {
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.016), frameMat);
+      rim.position.set(gx, -0.01, 0.255);
+      headGroup.add(rim);
+    });
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.016, 0.016), frameMat);
+    bridge.position.set(0, -0.005, 0.255);
+    headGroup.add(bridge);
+  } else if (config.accessory === 'dev_headset') {
+    // Headset jurutera kod dengan mikrofon sisi bercahaya hijau zamrud untuk Lina
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35 });
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.65,
+    });
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.02, 8, 18, Math.PI),
+      darkMat
+    );
+    band.position.y = 0.03;
+    headGroup.add(band);
+
+    [-0.27, 0.27].forEach((hx) => {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.05, 12), darkMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(hx, 0.01, 0);
+      headGroup.add(cup);
+
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.055, 10), ledMat);
+      ring.rotation.z = Math.PI / 2;
+      ring.position.set(hx, 0.01, 0);
+      headGroup.add(ring);
+    });
+
+    const micArm = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.22), darkMat);
+    micArm.position.set(-0.22, -0.06, 0.14);
+    micArm.rotation.y = 0.35;
+    headGroup.add(micArm);
   }
 
   return headGroup;
@@ -956,10 +1029,10 @@ export class ChibiCharacter {
   }
 
   /**
-   * Memanggil karakter berjalan ke titik perbincangan pasukan di lorong tengah (z ≈ 0)
-   * untuk kolaborasi / deep research secara visual.
+   * Memanggil karakter berjalan ke kerusi persidangan di Bilik Mesyuarat Eksekutif
+   * untuk kolaborasi / deep research / mesyuarat pasukan secara visual.
    */
-  goToHuddle(spotPos, lookTarget = { x: 0, z: 0 }, label = 'Kolaborasi') {
+  goToHuddle(seatOrPos, lookTarget = { x: -3.2, z: 4.75 }, label = 'Mesyuarat') {
     this.targetMode = 'work';
     this.idleCountdown = 0;
     this._releaseReservedSpot();
@@ -967,16 +1040,21 @@ export class ChibiCharacter {
     this.pendingSpot = null;
     if (this.waterCupMesh) this.waterCupMesh.visible = false;
 
-    this.huddleSpot = { x: spotPos.x, z: spotPos.z };
+    this.huddleSpot = {
+      x: seatOrPos.x,
+      z: seatOrPos.z,
+      rotY: typeof seatOrPos.rotY === 'number' ? seatOrPos.rotY : null,
+      isSeated: Boolean(seatOrPos.approach),
+    };
     this.huddleLookTarget = { x: lookTarget.x, z: lookTarget.z };
     this.huddleLabel = label;
     this.isSpeakingInHuddle = false;
 
     const distToSpot = Math.hypot(
-      this.group.position.x - spotPos.x,
-      this.group.position.z - spotPos.z
+      this.group.position.x - seatOrPos.x,
+      this.group.position.z - seatOrPos.z
     );
-    if (distToSpot < 0.2) {
+    if (distToSpot < 0.22) {
       this.activity = 'collaborate';
       this.walkGoal = 'collaborate';
       this.waypoints = [];
@@ -986,13 +1064,16 @@ export class ChibiCharacter {
     }
 
     this.walkGoal = 'collaborate';
+    const approachPath = Array.isArray(seatOrPos.approach) && seatOrPos.approach.length > 0
+      ? seatOrPos.approach
+      : [
+          { x: seatOrPos.x, z: 0.0 },
+          { x: seatOrPos.x, z: seatOrPos.z },
+        ];
     this.waypoints = buildCleanRoute(
       this.group.position.x,
       this.group.position.z,
-      [
-        { x: spotPos.x, z: 0.0 },
-        { x: spotPos.x, z: spotPos.z },
-      ]
+      approachPath
     );
     this.activity = 'walking';
     this._updateLabelUI();
@@ -1343,12 +1424,13 @@ export class ChibiCharacter {
 
       this.group.rotation.y = lerpAngle(this.group.rotation.y, targetRot, dt * 8);
 
+      const isSeatedMeeting = Boolean(this.huddleSpot?.isSeated);
       const talkBounce = this.isSpeakingInHuddle
-        ? Math.abs(Math.sin(t * 7.5)) * 0.036
+        ? Math.abs(Math.sin(t * 7.5)) * (isSeatedMeeting ? 0.022 : 0.036)
         : 0;
       this.bodyRoot.position.y = THREE.MathUtils.lerp(
         this.bodyRoot.position.y,
-        talkBounce,
+        (isSeatedMeeting ? 0.16 : 0) + talkBounce,
         dt * 12
       );
       this.torsoGroup.position.y = THREE.MathUtils.lerp(
@@ -1358,7 +1440,7 @@ export class ChibiCharacter {
       );
       this.torsoGroup.rotation.x = THREE.MathUtils.lerp(
         this.torsoGroup.rotation.x,
-        this.isSpeakingInHuddle ? 0.06 + Math.sin(t * 5.2) * 0.03 : 0.02,
+        this.isSpeakingInHuddle ? 0.08 + Math.sin(t * 5.2) * 0.03 : 0.03,
         dt * 8
       );
       this.torsoGroup.rotation.z = THREE.MathUtils.lerp(
@@ -1372,9 +1454,17 @@ export class ChibiCharacter {
         1 + breath * 0.022
       );
 
-      // Kaki berdiri menghadap rakan
-      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, -0.04, dt * 10);
-      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0.04, dt * 10);
+      // Kaki duduk di kerusi persidangan Bilik Mesyuarat (atau berdiri jika bukan di kerusi)
+      this.leftLeg.rotation.x = THREE.MathUtils.lerp(
+        this.leftLeg.rotation.x,
+        isSeatedMeeting ? -1.32 : -0.04,
+        dt * 10
+      );
+      this.rightLeg.rotation.x = THREE.MathUtils.lerp(
+        this.rightLeg.rotation.x,
+        isSeatedMeeting ? -1.32 : 0.04,
+        dt * 10
+      );
       this.leftArm.position.y = THREE.MathUtils.lerp(this.leftArm.position.y, 0.39, dt * 10);
       this.rightArm.position.y = THREE.MathUtils.lerp(this.rightArm.position.y, 0.39, dt * 10);
 

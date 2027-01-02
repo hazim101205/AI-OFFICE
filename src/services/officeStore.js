@@ -28,6 +28,7 @@ function createDefaultState() {
       soundEnabled: true,
       hubSize: 'normal', // 'normal' | 'wide' | 'focus'
       researchWebSearch: true,
+      currentProgram: 'SJK 2.0',
     },
     channels: {
       all: [],

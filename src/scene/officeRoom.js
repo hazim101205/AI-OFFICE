@@ -632,47 +632,139 @@ function createPersonalScheduleBoard() {
 }
 
 /**
- * BILIK 4 (Studio Kandungan): Panel Akustik Studio & Lampu Tanda "STUDIO" di dinding kiri.
+ * Membina Papan Komando Eksekutif HQ di dinding belakang Suite Boss Besar.
  */
-function createStudioWallDecor() {
+function createBossCommandBoard() {
   const group = new THREE.Group();
 
-  // Panel akustik bentuk berlian / petak moden (warna kelabu-hijau pudina lembut)
-  const panelColors = [0xd1fae5, 0xe2e8f0, 0xa7f3d0, 0xf1f5f9];
-  for (let row = 0; row < 3; row++) {
-    for (let col = 0; col < 4; col++) {
-      const tile = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.46, 0.52),
-        new THREE.MeshStandardMaterial({
-          color: panelColors[(row + col) % panelColors.length],
-          roughness: 0.85,
-        })
-      );
-      tile.position.set(0.03, 1.55 + row * 0.54, -0.9 + col * 0.6);
-      tile.castShadow = true;
-      group.add(tile);
-    }
-  }
+  const frame = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 1.55, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.45 })
+  );
+  frame.castShadow = true;
+  group.add(frame);
 
-  // Lampu kotak "ON AIR / STUDIO" minimalis
+  const goldTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(3.26, 1.61, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.3, metalness: 0.65 })
+  );
+  goldTrim.position.z = -0.025;
+  group.add(goldTrim);
+
+  const screen = new THREE.Mesh(
+    new THREE.BoxGeometry(2.98, 1.34, 0.02),
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0x0f172a,
+      emissiveIntensity: 0.4,
+      roughness: 0.25,
+    })
+  );
+  screen.position.z = 0.045;
+  group.add(screen);
+
+  // 5 nod status jabatan (SRM, SJK, Personal, Dev, Kewangan) bercahaya di papan Boss
+  const deptColors = [0x2563eb, 0xf59e0b, 0x6e9c82, 0x10b981, 0x8b5cf6];
+  deptColors.forEach((col, i) => {
+    const barH = 0.34 + (i % 3) * 0.16;
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, barH, 0.025),
+      new THREE.MeshStandardMaterial({
+        color: col,
+        emissive: col,
+        emissiveIntensity: 0.65,
+        roughness: 0.3,
+      })
+    );
+    bar.position.set(-1.05 + i * 0.52, -0.45 + barH / 2, 0.062);
+    group.add(bar);
+  });
+
+  // Garisan tajuk emas di bahagian atas skrin
+  const headerBar = new THREE.Mesh(
+    new THREE.BoxGeometry(2.5, 0.11, 0.025),
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xeab308,
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+    })
+  );
+  headerBar.position.set(0, 0.44, 0.062);
+  group.add(headerBar);
+
+  return group;
+}
+
+/**
+ * Membina hiasan dinding Bilik 4 (Makmal Kod, Rangkaian & Sistem — Lina):
+ * papan seni bina rangkaian/sistem dan lampu tanda LED "DEV / SYS".
+ */
+function createDevLabWallDecor() {
+  const group = new THREE.Group();
+
+  // Papan seni bina sistem gelap bercahaya di dinding kiri
+  const boardFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 1.45, 2.35),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.35 })
+  );
+  boardFrame.position.set(0.04, 2.1, 0);
+  boardFrame.castShadow = true;
+  group.add(boardFrame);
+
+  const boardFace = new THREE.Mesh(
+    new THREE.BoxGeometry(0.02, 1.3, 2.2),
+    new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      emissive: 0x064e3b,
+      emissiveIntensity: 0.25,
+      roughness: 0.3,
+    })
+  );
+  boardFace.position.set(0.075, 2.1, 0);
+  group.add(boardFace);
+
+  // Nod rajah seni bina (API, DB, Edge, Client)
+  const nodes = [
+    { y: 2.42, z: -0.68, c: 0x38bdf8 },
+    { y: 2.42, z: 0.0, c: 0x10b981 },
+    { y: 2.42, z: 0.68, c: 0xa78bfa },
+    { y: 1.8, z: -0.34, c: 0xf59e0b },
+    { y: 1.8, z: 0.34, c: 0x34d399 },
+  ];
+  nodes.forEach((n) => {
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.025, 0.22, 0.42),
+      new THREE.MeshStandardMaterial({
+        color: n.c,
+        emissive: n.c,
+        emissiveIntensity: 0.6,
+        roughness: 0.3,
+      })
+    );
+    box.position.set(0.09, n.y, n.z);
+    group.add(box);
+  });
+
+  // Lampu kotak LED "DEV / SYS LAB"
   const signBox = new THREE.Mesh(
-    new THREE.BoxGeometry(0.1, 0.34, 1.25),
+    new THREE.BoxGeometry(0.1, 0.34, 1.35),
     new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 })
   );
-  signBox.position.set(0.05, 3.35, 0);
+  signBox.position.set(0.05, 3.4, 0);
   signBox.castShadow = true;
   group.add(signBox);
 
   const glowFace = new THREE.Mesh(
-    new THREE.BoxGeometry(0.02, 0.22, 1.1),
+    new THREE.BoxGeometry(0.02, 0.22, 1.18),
     new THREE.MeshStandardMaterial({
       color: 0x34d399,
       emissive: 0x10b981,
-      emissiveIntensity: 0.85,
+      emissiveIntensity: 0.9,
       roughness: 0.2,
     })
   );
-  glowFace.position.set(0.1, 3.35, 0);
+  glowFace.position.set(0.1, 3.4, 0);
   group.add(glowFace);
 
   return group;
@@ -767,7 +859,7 @@ function createMinimalPoster(bgColor, accentColor) {
  */
 export function buildOfficeRoom() {
   const roomGroup = new THREE.Group();
-  roomGroup.name = 'OfficeHQ_5Rooms';
+  roomGroup.name = 'OfficeHQ_Executive6AI';
 
   const { width, depth, wallHeight, wallThickness, floorThickness } = ROOM;
   const halfW = width / 2;
@@ -786,36 +878,40 @@ export function buildOfficeRoom() {
 
   // Tapak diorama moden di bawah lantai
   const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(width + 0.24, 0.18, depth + 0.24),
+    new THREE.BoxGeometry(width + 0.28, 0.2, depth + 0.28),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82 })
   );
-  plinth.position.y = -floorThickness - 0.09;
+  plinth.position.y = -floorThickness - 0.1;
   roomGroup.add(plinth);
 
-  // 2. Inlay Lantai Halus untuk setiap Bilik (palet cerah & minimalis)
-  // Bilik 1 — Markas SRM (biru dingin cerah)
-  roomGroup.add(createZoneFloorInlay(-6.7, -4.35, 6.2, 5.8, 0xeff6ff, 0xdbeafe));
-  // Bilik 2 — Operasi SJK 2.0 (kuning hangat cerah)
-  roomGroup.add(createZoneFloorInlay(0.0, -4.35, 6.3, 5.8, 0xfffbeb, 0xfef3c7));
-  // Bilik 3 — Peribadi & Pengajian (palet minimalis krim & hijau sage lembut)
+  // 2. Inlay Lantai Halus untuk setiap Bilik (Baris Atas: 4 Bilik, Baris Bawah: Dev Lab + Bilik Mesyuarat + Lounge + Kewangan/MCP)
+  // Suite Eksekutif Boss Besar (x: -13 .. -6.5, z: -8 .. -1.2)
+  roomGroup.add(createZoneFloorInlay(-9.75, -4.6, 6.1, 6.3, 0xfefce8, 0xfde68a));
+  // Bilik 1 — Logistik & Inventori SRM (Aiman: x: -6.5 .. 0)
+  roomGroup.add(createZoneFloorInlay(-3.25, -4.6, 6.1, 6.3, 0xeff6ff, 0xdbeafe));
+  // Bilik 2 — Operasi Projek SJK 2.0 (Haziq: x: 0 .. +6.5)
+  roomGroup.add(createZoneFloorInlay(3.25, -4.6, 6.1, 6.3, 0xfffbeb, 0xfef3c7));
+  // Bilik 3 — Akademik, Gim & Kesihatan (Aina: x: +6.5 .. +13)
   roomGroup.add(
     createZoneFloorInlay(
-      6.7,
-      -4.35,
-      6.2,
-      5.8,
+      9.75,
+      -4.6,
+      6.1,
+      6.3,
       PERSONAL_PALETTE.cream,
       PERSONAL_PALETTE.sageSoft
     )
   );
-  // Bilik 4 — Studio Kandungan (pudina lembut / studio cerah)
-  roomGroup.add(createZoneFloorInlay(-6.8, 4.35, 6.0, 5.8, 0xecfdf5, 0xd1fae5));
-  // Bilik 5 — Suntingan & Arkib Media (ungu lavender lembut)
-  roomGroup.add(createZoneFloorInlay(6.8, 4.35, 6.0, 5.8, 0xf5f3ff, 0xede9fe));
+  // Bilik 4 — Makmal Kod, Rangkaian & Sistem (Lina: x: -13 .. -7.0, z: +1.2 .. +8.0)
+  roomGroup.add(createZoneFloorInlay(-10.0, 4.6, 5.6, 6.3, 0xecfdf5, 0xa7f3d0));
+  // Bilik Mesyuarat Eksekutif (x: -7.0 .. +0.6, z: +1.2 .. +8.0)
+  roomGroup.add(createZoneFloorInlay(-3.2, 4.6, 7.1, 6.3, 0xe0f2fe, 0xbae6fd));
+  // Bilik 5 — Kewangan, Kajian & Integrasi MCP (Mira: x: +7.0 .. +13.0, z: +1.2 .. +8.0)
+  roomGroup.add(createZoneFloorInlay(10.0, 4.6, 5.6, 6.3, 0xf5f3ff, 0xddd6fe));
 
   // Garisan panduan halus lorong utama (z = -1.2 .. +1.2)
   const corridorRunner = new THREE.Mesh(
-    new THREE.BoxGeometry(width - 0.8, 0.014, 1.5),
+    new THREE.BoxGeometry(width - 0.8, 0.014, 1.55),
     new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.88 })
   );
   corridorRunner.position.set(0, 0.007, 0);
@@ -859,27 +955,42 @@ export function buildOfficeRoom() {
   leftWall.castShadow = true;
   roomGroup.add(leftWall);
 
-  // Dinding aksen krim hangat minimalis di bahagian belakang Bilik 3 (Peribadi & Pengajian)
+  // Panel dinding eksekutif gelap-emas di bahagian belakang Suite Boss Besar
+  const bossAccentWall = new THREE.Mesh(
+    new THREE.BoxGeometry(6.4, wallHeight - 0.2, 0.03),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 })
+  );
+  bossAccentWall.position.set(-9.75, wallHeight / 2 + 0.08, -halfD + 0.015);
+  bossAccentWall.receiveShadow = true;
+  roomGroup.add(bossAccentWall);
+
+  const bossGoldTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(6.4, 0.07, 0.048),
+    new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.35, metalness: 0.6 })
+  );
+  bossGoldTrim.position.set(-9.75, 1.15, -halfD + 0.025);
+  roomGroup.add(bossGoldTrim);
+
+  // Dinding aksen krim hangat minimalis di bahagian belakang Bilik 3 (Aina Personal & Gim)
   const personalAccentWall = new THREE.Mesh(
-    new THREE.BoxGeometry(6.5, wallHeight - 0.2, 0.03),
+    new THREE.BoxGeometry(6.4, wallHeight - 0.2, 0.03),
     new THREE.MeshStandardMaterial({
       color: PERSONAL_PALETTE.cream,
       roughness: 0.88,
     })
   );
-  personalAccentWall.position.set(6.7, wallHeight / 2 + 0.08, -halfD + 0.015);
+  personalAccentWall.position.set(9.75, wallHeight / 2 + 0.08, -halfD + 0.015);
   personalAccentWall.receiveShadow = true;
   roomGroup.add(personalAccentWall);
 
-  // Jalur kayu oak minimalis mendatar halus di dinding belakang Bilik 3
   const personalWallTrim = new THREE.Mesh(
-    new THREE.BoxGeometry(6.5, 0.07, 0.045),
+    new THREE.BoxGeometry(6.4, 0.07, 0.045),
     new THREE.MeshStandardMaterial({
       color: PERSONAL_PALETTE.oak,
       roughness: 0.62,
     })
   );
-  personalWallTrim.position.set(6.7, 1.15, -halfD + 0.025);
+  personalWallTrim.position.set(9.75, 1.15, -halfD + 0.025);
   roomGroup.add(personalWallTrim);
 
   // Baseboard minimalis pada dinding luar
@@ -901,80 +1012,92 @@ export function buildOfficeRoom() {
   leftTrim.position.set(-halfW + 0.03, 0.08, 0);
   roomGroup.add(leftTrim);
 
-  // 4. Dinding Pemisah Kaca Separuh Tinggi (Low Glass Partitions)
-  // Semua bukaan pintu disejajarkan tepat dengan laluan waypoints di config.js!
+  // 4. Dinding Pemisah Kaca Separuh Tinggi (disejajarkan tepat dengan pintu & waypoints config.js)
   const partitions = [
-    // Pemisah menegak antara Bilik 1 (SRM) dan Bilik 2 (SJK 2.0)
-    { x1: -3.4, z1: -7.5, x2: -3.4, z2: -1.2, accentColor: 0x3b82f6 },
-    // Pemisah menegak antara Bilik 2 (SJK 2.0) dan Bilik 3 (Personal) — Hijau Sage
-    { x1: 3.4, z1: -7.5, x2: 3.4, z2: -1.2, accentColor: PERSONAL_PALETTE.sage },
+    // Pemisah menegak baris atas (z = -8.0 .. -1.2)
+    { x1: -6.5, z1: -8.0, x2: -6.5, z2: -1.2, accentColor: 0xeab308 }, // Boss | Aiman
+    { x1: 0.0, z1: -8.0, x2: 0.0, z2: -1.2, accentColor: 0x3b82f6 }, // Aiman | Haziq
+    { x1: 6.5, z1: -8.0, x2: 6.5, z2: -1.2, accentColor: PERSONAL_PALETTE.sage }, // Haziq | Aina
 
-    // Dinding kaca depan Bilik 1 (pintu terbuka di x = -5.4 .. -3.4)
-    { x1: -10.0, z1: -1.2, x2: -5.4, z2: -1.2, accentColor: 0x2563eb },
+    // Dinding kaca depan Suite Boss (pintu terbuka di x = -8.8 .. -6.5)
+    { x1: -13.0, z1: -1.2, x2: -8.8, z2: -1.2, accentColor: 0xeab308 },
+    // Dinding kaca depan Bilik Aiman SRM (pintu terbuka di x = -2.3 .. 0.0)
+    { x1: -6.5, z1: -1.2, x2: -2.3, z2: -1.2, accentColor: 0x2563eb },
+    // Dinding kaca depan Bilik Haziq SJK (pintu terbuka di x = +4.2 .. +6.5)
+    { x1: 0.0, z1: -1.2, x2: 4.2, z2: -1.2, accentColor: 0xf59e0b },
+    // Dinding kaca depan Bilik Aina Personal (pintu terbuka di x = +6.5 .. +8.8)
+    { x1: 8.8, z1: -1.2, x2: 13.0, z2: -1.2, accentColor: PERSONAL_PALETTE.sage },
 
-    // Dinding kaca depan Bilik 2 (pintu tengah terbuka di x = -1.1 .. +1.1)
-    { x1: -3.4, z1: -1.2, x2: -1.1, z2: -1.2, accentColor: 0xf59e0b },
-    { x1: 1.1, z1: -1.2, x2: 3.4, z2: -1.2, accentColor: 0xf59e0b },
+    // Baris Bawah: Bilik 4 Lina Dev Lab (pintu terbuka x = -9.2 .. -7.0)
+    { x1: -13.0, z1: 1.2, x2: -9.2, z2: 1.2, accentColor: 0x10b981 },
+    { x1: -7.0, z1: 2.2, x2: -7.0, z2: 8.0, accentColor: 0x10b981 },
 
-    // Dinding kaca depan Bilik 3 (pintu terbuka di x = +3.4 .. +5.6) — Hijau Sage
-    { x1: 5.6, z1: -1.2, x2: 10.0, z2: -1.2, accentColor: PERSONAL_PALETTE.sage },
+    // Bilik Mesyuarat Eksekutif (x = -7.0 .. +0.6, pintu berganda terbuka di x = -4.4 .. -2.0)
+    { x1: -7.0, z1: 1.2, x2: -4.4, z2: 1.2, accentColor: 0x06b6d4 },
+    { x1: -2.0, z1: 1.2, x2: 0.6, z2: 1.2, accentColor: 0x06b6d4 },
+    { x1: 0.6, z1: 1.2, x2: 0.6, z2: 8.0, accentColor: 0x06b6d4 },
 
-    // Dinding kaca belakang & sisi Bilik 4 — Studio Kandungan (pintu terbuka x = -5.8 .. -3.6)
-    { x1: -10.0, z1: 1.2, x2: -5.8, z2: 1.2, accentColor: 0x10b981 },
-    { x1: -3.6, z1: 2.6, x2: -3.6, z2: 7.5, accentColor: 0x10b981 },
-
-    // Dinding kaca belakang & sisi Bilik 5 — Arkib Media (pintu terbuka x = +3.6 .. +5.8)
-    { x1: 5.8, z1: 1.2, x2: 10.0, z2: 1.2, accentColor: 0x8b5cf6 },
-    { x1: 3.6, z1: 2.6, x2: 3.6, z2: 7.5, accentColor: 0x8b5cf6 },
+    // Bilik 5 Mira Kewangan & MCP (pintu terbuka x = +7.0 .. +9.2)
+    { x1: 9.2, z1: 1.2, x2: 13.0, z2: 1.2, accentColor: 0x8b5cf6 },
+    { x1: 7.0, z1: 2.2, x2: 7.0, z2: 8.0, accentColor: 0x8b5cf6 },
   ];
 
   partitions.forEach((p) => {
     roomGroup.add(createGlassPartition(p));
   });
 
-  // 5. Hiasan Dinding Khusus 5 Bilik
-  // Bilik 1 — Markas SRM: Papan Carta Organisasi + Poster SRM di dinding kiri
+  // 5. Hiasan Dinding Khusus Setiap Bilik
+  // Suite Boss Besar: Papan Komando Eksekutif HQ + Poster Emas di dinding kiri
+  const bossBoard = createBossCommandBoard();
+  bossBoard.position.set(-9.75, 2.35, -halfD + 0.05);
+  roomGroup.add(bossBoard);
+
+  const bossPoster = createMinimalPoster(0x1e293b, 0xeab308);
+  bossPoster.position.set(-halfW + 0.04, 2.45, -3.2);
+  roomGroup.add(bossPoster);
+
+  // Bilik 1 (Aiman SRM): Papan Carta Organisasi & Logistik
   const orgBoard = createOrgChartBoard();
-  orgBoard.position.set(-6.7, 2.3, -halfD + 0.04);
+  orgBoard.position.set(-3.25, 2.32, -halfD + 0.04);
   roomGroup.add(orgBoard);
 
-  const srmPoster = createMinimalPoster(0xeff6ff, 0x2563eb);
-  srmPoster.position.set(-halfW + 0.04, 2.45, -2.55);
-  roomGroup.add(srmPoster);
-
-  // Bilik 2 — Operasi SJK 2.0: Papan Putih Carta Gantt / Kanban + Jam Dinding
+  // Bilik 2 (Haziq SJK 2.0): Papan Putih Carta Gantt / Kanban + Jam Dinding
   const ganttBoard = createGanttKanbanBoard();
-  ganttBoard.position.set(0.0, 2.22, -halfD + 0.04);
+  ganttBoard.position.set(3.25, 2.25, -halfD + 0.04);
   roomGroup.add(ganttBoard);
 
   const clock = createWallClock();
-  clock.group.position.set(2.55, 3.45, -halfD + 0.04);
+  clock.group.position.set(5.7, 3.5, -halfD + 0.04);
   roomGroup.add(clock.group);
 
-  // Bilik 3 — Peribadi & Pengajian: Papan Jadual Bingkai Kayu + Tingkap Cerah
+  // Bilik 3 (Aina Personal & Gim): Papan Jadual Kayu + Tingkap Cerah
   const scheduleBoard = createPersonalScheduleBoard();
-  scheduleBoard.position.set(5.35, 2.25, -halfD + 0.04);
+  scheduleBoard.position.set(8.6, 2.28, -halfD + 0.04);
   roomGroup.add(scheduleBoard);
 
-  const studyWindow = createWindow(2.0, 1.55);
-  studyWindow.position.set(8.25, 2.3, -halfD + 0.04);
+  const studyWindow = createWindow(2.05, 1.55);
+  studyWindow.position.set(11.35, 2.32, -halfD + 0.04);
   roomGroup.add(studyWindow);
 
-  // Bilik 4 — Studio Kandungan: Panel Akustik & Lampu Tanda STUDIO di dinding kiri
-  const studioDecor = createStudioWallDecor();
-  studioDecor.position.set(-halfW + 0.02, 0, 4.35);
-  roomGroup.add(studioDecor);
+  // Bilik 4 (Lina Dev & Sistem Lab): Papan Seni Bina Sistem + Lampu LED DEV / SYS LAB
+  const devLabDecor = createDevLabWallDecor();
+  devLabDecor.position.set(-halfW + 0.02, 0, 4.6);
+  roomGroup.add(devLabDecor);
 
-  // 6. Pokok Hiasan di Penjuru Strategik & Lorong
+  // 6. Pokok Hiasan di Penjuru Strategik, Bilik Mesyuarat & Lounge
   const plants = [
-    { x: -9.35, z: -6.85, scale: 0.95, pot: 0xd98a6c },
-    { x: -2.8, z: -6.85, scale: 0.85, pot: 0xc28b69 },
-    { x: 9.35, z: -1.8, scale: 0.82, pot: PERSONAL_PALETTE.oak },
-    { x: -9.35, z: 0.0, scale: 0.85, pot: 0x86c5a3 },
-    { x: 9.35, z: 0.0, scale: 0.85, pot: 0xa78bfa },
-    // Pokok hiasan Lounge Tengah
-    { x: -2.95, z: 6.75, scale: 1.0, pot: 0xd98a6c },
-    { x: 2.95, z: 6.75, scale: 1.05, pot: 0xc98a64 },
+    { x: -12.35, z: -7.3, scale: 1.0, pot: 0xd4af37 },
+    { x: -5.9, z: -7.3, scale: 0.85, pot: 0xd98a6c },
+    { x: 0.65, z: -7.3, scale: 0.82, pot: 0xc28b69 },
+    { x: 12.35, z: -1.85, scale: 0.82, pot: PERSONAL_PALETTE.oak },
+    { x: -12.35, z: 0.0, scale: 0.85, pot: 0x34d399 },
+    { x: 12.35, z: 0.0, scale: 0.85, pot: 0xa78bfa },
+    // Pokok Bilik Mesyuarat Eksekutif
+    { x: -6.35, z: 7.35, scale: 0.92, pot: 0x06b6d4 },
+    { x: -0.05, z: 7.35, scale: 0.92, pot: 0x06b6d4 },
+    // Pokok Lounge Tengah
+    { x: 1.2, z: 7.25, scale: 0.95, pot: 0xd98a6c },
+    { x: 6.35, z: 7.25, scale: 1.0, pot: 0xc98a64 },
   ];
 
   plants.forEach((pl) => {

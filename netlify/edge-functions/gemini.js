@@ -60,12 +60,15 @@ const TIER_FALLBACK_ORDER = {
 };
 
 const STAFF_DEFAULT_PROFILES = {
+  boss: { defaultModelTier: 'pro', temperature: 0.35 },
   sjk: { defaultModelTier: 'pro', temperature: 0.35 },
   personal: { defaultModelTier: 'pro', temperature: 0.4 },
   srm: { defaultModelTier: 'flash', temperature: 0.35 },
-  studio: { defaultModelTier: 'flash', temperature: 0.8 },
-  media: { defaultModelTier: 'flash', temperature: 0.6 },
+  studio: { defaultModelTier: 'flash', temperature: 0.3 },
+  media: { defaultModelTier: 'flash', temperature: 0.45 },
 };
+
+const VALID_DRIVE_ROOM_KEYS = new Set(['srm', 'sjk', 'personal', 'studio', 'media']);
 
 const DRIVE_TOOL_NAMES = new Set([
   'list_drive_files',
@@ -115,6 +118,11 @@ const WORKSPACE_TOOL_DECLARATIONS = [
           description:
             'Bilangan maksimum fail atau subfolder untuk disenaraikan (pilihan, contoh: 20).',
         },
+        targetRoom: {
+          type: 'STRING',
+          description:
+            'Pilihan khas untuk Boss Besar sahaja: pilih folder bilik sasaran ("srm", "sjk", "personal", "studio", atau "media"). Abaikan untuk staf biasa.',
+        },
       },
     },
   },
@@ -134,6 +142,11 @@ const WORKSPACE_TOOL_DECLARATIONS = [
           type: 'INTEGER',
           description:
             'Bilangan maksimum hasil carian untuk dipulangkan (pilihan, contoh: 20).',
+        },
+        targetRoom: {
+          type: 'STRING',
+          description:
+            'Pilihan khas untuk Boss Besar sahaja: pilih folder bilik sasaran ("srm", "sjk", "personal", "studio", atau "media").',
         },
       },
       required: ['query'],
@@ -155,6 +168,11 @@ const WORKSPACE_TOOL_DECLARATIONS = [
           type: 'STRING',
           description:
             'ID fail Google Docs, Google Sheets, atau fail teks daripada hasil list_drive_files atau search_drive_files (pilihan, sangat digalakkan untuk ketepatan).',
+        },
+        targetRoom: {
+          type: 'STRING',
+          description:
+            'Pilihan khas untuk Boss Besar sahaja: pilih folder bilik sasaran ("srm", "sjk", "personal", "studio", atau "media").',
         },
       },
     },
@@ -184,6 +202,11 @@ const WORKSPACE_TOOL_DECLARATIONS = [
           type: 'STRING',
           description:
             'Nama subfolder sasaran dalam folder bilik staf untuk menyimpan dokumen baharu (pilihan, contoh: "EXCO" atau "Rakan Mahir"). Jika tiada, dokumen disimpan dalam folder utama bilik.',
+        },
+        targetRoom: {
+          type: 'STRING',
+          description:
+            'Pilihan khas untuk Boss Besar sahaja: pilih folder bilik sasaran ("srm", "sjk", "personal", "studio", atau "media").',
         },
       },
       required: ['title', 'content'],
@@ -965,7 +988,11 @@ function buildEffectiveSystemPrompt({
   if (staffName) {
     contextLines.push(`- Nama staf aktif: ${staffName}.`);
   }
-  if (roomKey) {
+  if (roomKey === 'boss') {
+    contextLines.push(
+      `- Akses Eksekutif Boss Besar: Anda boleh menyemak mana-mana 5 folder Google Drive dengan mengisi parameter targetRoom ("srm" = Logistik SRM, "sjk" = Projek SJK 2.0, "personal" = Akademik & Personal, "studio" = Folder Lina, "media" = Folder Mira). Jika targetRoom tidak diisi, lalai ialah "personal".`
+    );
+  } else if (roomKey) {
     contextLines.push(`- Kunci bilik Google Drive (roomKey): "${roomKey}".`);
   }
 
@@ -1152,7 +1179,19 @@ async function executeWorkspaceBridgeTool(
     };
   }
 
-  const cleanArgs = args && typeof args === 'object' ? args : {};
+  const cleanArgs = args && typeof args === 'object' ? { ...args } : {};
+  let effectiveRoomKey = roomKey;
+  if (roomKey === 'boss') {
+    const requestedTarget =
+      typeof cleanArgs.targetRoom === 'string'
+        ? cleanArgs.targetRoom.trim().toLowerCase()
+        : '';
+    effectiveRoomKey = VALID_DRIVE_ROOM_KEYS.has(requestedTarget)
+      ? requestedTarget
+      : 'personal';
+  }
+  delete cleanArgs.targetRoom;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -1166,7 +1205,7 @@ async function executeWorkspaceBridgeTool(
       body: JSON.stringify({
         secret: bridgeConfig.secret,
         action,
-        roomKey,
+        roomKey: effectiveRoomKey,
         args: cleanArgs,
       }),
       redirect: 'follow',

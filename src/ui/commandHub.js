@@ -62,20 +62,20 @@ const MODEL_TIER_FULL_LABELS = {
 
 const TEAM_QUICK_PROMPTS = {
   auto: [
-    'Rancang kempen promosi lengkap program SRM & SJK 2.0 bersama skrip video & jadual minggu ini',
-    'Semak jadual Google Calendar saya & cadangkan pelan kerja semua bahagian minggu ini',
-    '@Aiman @Haziq bincang & selaraskan garis masa SRM dan SJK 2.0 supaya tiada pertindihan',
-    '@Lina @Mira rancang konsep video promosi & shot list montaj untuk media sosial',
+    '@Boss berikan taklimat harian & agihkan tugas minggu ini kepada semua staf AI',
+    'Rancang fasa projek SJK 2.0 bersama logistik peralatan SRM & bajet program',
+    '@Lina bantu debug kod & semak seni bina sistem, @Mira cadangkan integrasi MCP terbaik',
+    '@Aina susun jadual kuliah, rutin gim/larian, kalori & waktu tidur saya minggu ini',
   ],
   collab: [
-    'Bekerjasama merancang pelancaran program komuniti SJK 2.0: surat rasmi, jadual AJK, skrip promosi & suntingan video',
-    'Semua staf bincang cara terbaik menyusun arkib Drive, jadual mingguan & konten media sosial bulan ini',
-    'Gabungkan kepakaran SRM, SJK 2.0 & Studio untuk kertas kerja tajaan berimpak tinggi',
+    'Panggil mesyuarat penuh: selaraskan fasa projek SJK 2.0 (Haziq), logistik & inventori (Aiman), serta bajet (Mira) diketuai Boss Besar',
+    'Bekerjasama membina pelan automasi sistem & integrasi MCP (Lina + Mira) dengan taklimat tindakan Boss Besar',
+    'Gabungkan semua jabatan untuk merancang minggu produktif: akademik & gim (Aina), projek SJK 2.0 (Haziq), dan bajet (Mira)',
   ],
   research: [
-    'Kaji secara mendalam strategi paling berkesan & luar jangka untuk meningkatkan penglibatan sukarelawan pelajar universiti',
-    'Lakukan deep research tentang trend kandungan video pendek 2027 & psikologi hook 3 saat yang jarang diketahui',
-    'Analisis mendalam cara membina sistem produktiviti peribadi pelajar universiti berasaskan sains kognitif',
+    'Review & analisis mendalam dokumen kertas kerja projek saya dalam folder Google Drive SJK 2.0',
+    'Lakukan deep research tentang seni bina integrasi MCP & automasi produktiviti pelajar/pembina sistem 2027',
+    'Kaji strategi paling berkesan mengurus jadual akademik, rutin gim/larian, kalori & tidur optimum berasaskan sains',
   ],
 };
 
@@ -271,6 +271,7 @@ export class CommandHub {
     this.statusPillEl = document.getElementById('hub-status-pill');
     this.statusTextEl = document.getElementById('hub-status-text');
     this.driveBtnEl = document.getElementById('hub-drive-btn');
+    this.programFocusBtnEl = document.getElementById('hub-program-focus-btn');
     this.modelDropdownMountEl = document.getElementById('hub-model-dropdown');
     this.clearChatBtn = document.getElementById('btn-clear-chat');
 
@@ -283,6 +284,7 @@ export class CommandHub {
     this.theaterStepPillEl = document.getElementById('theater-step-pill');
     this.theaterProgressBarEl = document.getElementById('theater-progress-bar');
     this.theaterParticipantsEl = document.getElementById('theater-participants');
+    this.theaterDelegationBoardEl = document.getElementById('theater-delegation-board');
     this.theaterStatusTextEl = document.getElementById('theater-status-text');
     this.theaterExchangeFeedEl = document.getElementById('theater-exchange-feed');
     this.finishEarlyBtn = document.getElementById('btn-research-finish-early');
@@ -502,6 +504,7 @@ export class CommandHub {
         id: ch.id,
         label: ch.config.name,
         dotColor: ch.config.accentColor,
+        icon: ch.config.isBoss ? '👑' : null,
       });
     });
   }
@@ -602,6 +605,20 @@ export class CommandHub {
           json,
           'application/json;charset=utf-8'
         );
+      });
+    }
+
+    if (this.programFocusBtnEl) {
+      this.programFocusBtnEl.addEventListener('click', () => {
+        const current = officeStore.getPreferences().currentProgram || 'SJK 2.0';
+        const next = window.prompt(
+          'Masukkan nama program / projek fokus terkini untuk Haziq:',
+          current
+        );
+        if (next && next.trim()) {
+          officeStore.updatePreferences({ currentProgram: next.trim().slice(0, 60) });
+          this._syncHeaderAndControls();
+        }
       });
     }
 
@@ -776,12 +793,12 @@ export class CommandHub {
     const allOptions = [
       {
         handle: 'Semua',
-        label: 'Semua 5 Staf AI',
-        sub: 'Panggil seluruh pasukan',
+        label: 'Semua 6 Staf AI',
+        sub: 'Panggil seluruh pasukan ke Bilik Mesyuarat',
         color: '#38bdf8',
       },
       ...this.characters.map((ch) => ({
-        handle: ch.config.name,
+        handle: ch.id === 'boss' ? 'Boss' : ch.config.name,
         label: ch.config.name,
         sub: ch.config.role,
         color: ch.config.accentColor,
@@ -1027,21 +1044,35 @@ export class CommandHub {
       this.avatarEl.textContent = '✦';
       this.avatarEl.className = 'hub-avatar is-team';
       this.avatarEl.style.background = '';
-      this.titleEl.textContent = 'Hab Pasukan AI (Semua 5 Staf)';
+      this.titleEl.textContent = 'Hab Pasukan AI (6 Staf + Boss Besar)';
       this.subtitleEl.textContent =
-        'Aiman · Haziq · Aina · Lina · Mira — Bekerjasama & Deep Research';
+        'Boss Besar · Aiman · Haziq · Aina · Lina · Mira — Bilik Mesyuarat & Deep Research';
       this.hubEl.style.setProperty('--staff-accent', '#38bdf8');
       this.driveBtnEl.hidden = true;
+      if (this.programFocusBtnEl) this.programFocusBtnEl.hidden = true;
       this.teamSelectorBarEl.hidden = this.activeMode === 'research';
       this.syncTeamStatusSummary();
     } else if (staff) {
-      this.avatarEl.textContent = staff.config.name.charAt(0).toUpperCase();
+      this.avatarEl.textContent = staff.config.isBoss
+        ? '👑'
+        : staff.config.name.charAt(0).toUpperCase();
       this.avatarEl.className = 'hub-avatar';
       this.avatarEl.style.background = staff.config.accentColor;
       this.titleEl.textContent = staff.config.name;
-      this.subtitleEl.textContent = `${staff.config.role} · ${staff.config.roomShortName}`;
+      const activeProg = officeStore.getPreferences().currentProgram || 'SJK 2.0';
+      this.subtitleEl.textContent =
+        staff.id === 'haziq'
+          ? `Pengurus Projek & Laporan (Fokus: ${activeProg}) · ${staff.config.roomShortName}`
+          : `${staff.config.role} · ${staff.config.roomShortName}`;
       this.hubEl.style.setProperty('--staff-accent', staff.config.accentColor);
       this.teamSelectorBarEl.hidden = true;
+
+      if (this.programFocusBtnEl) {
+        this.programFocusBtnEl.hidden = staff.id !== 'haziq';
+        if (staff.id === 'haziq') {
+          this.programFocusBtnEl.textContent = `🎯 Fokus: ${activeProg} ✎`;
+        }
+      }
 
       if (isSafeHttpUrl(staff.config.driveUrl)) {
         this.driveBtnEl.href = staff.config.driveUrl;
@@ -1065,20 +1096,20 @@ export class CommandHub {
     if (this.activeMode === 'research') {
       this.teamSelectorBarEl.hidden = true;
       this.inputEl.placeholder =
-        'Masukkan topik kajian mendalam... Pasukan AI akan bertukar maklumat berperingkat (4–8 pusingan) untuk mencari penemuan paling menarik!';
+        'Masukkan topik kajian mendalam (atau semak fail Drive)... Pasukan 6 AI akan bersidang di Bilik Mesyuarat (4–8 pusingan)!';
       this.sendLabelEl.textContent = 'Mula Kajian';
       this.composerHintEl.textContent =
-        'Mod Deep Research: 5 staf AI bergilir meneroka, mengkritik & menyintesis laporan penuh walaupun guna model Lite/Flash';
+        'Mod Deep Research: Boss Besar + 5 pakar bersidang di Bilik Mesyuarat · Auto-baca Drive jika topik sebut fail/folder';
       return;
     }
 
     if (this.activeMode === 'collab') {
       this.teamSelectorBarEl.hidden = !isTeam;
       this.inputEl.placeholder =
-        'Berikan tugasan kompleks untuk dikerjakan bersama oleh pasukan AI... Mereka akan berkumpul & berbincang di pejabat 3D!';
-      this.sendLabelEl.textContent = 'Mula Kolaborasi';
+        'Berikan tugasan pasukan... Boss Besar akan memanggil mesyuarat di Bilik Mesyuarat 3D & mengagihkan tugas!';
+      this.sendLabelEl.textContent = 'Mula Mesyuarat';
       this.composerHintEl.textContent =
-        'Mod Kolaborasi: Staf terlibat akan berkumpul di zon mesyuarat 3D, saling bertukar idea & menyatukan pelan';
+        'Mod Kolaborasi: Boss Besar mempengerusikan mesyuarat di Bilik Mesyuarat 3D, mengagih tugas & merumus keputusan';
       return;
     }
 
@@ -1086,7 +1117,7 @@ export class CommandHub {
     this.sendLabelEl.textContent = 'Hantar';
     if (isTeam) {
       this.inputEl.placeholder =
-        'Taip arahan kepada semua staf AI... (Boleh guna @Aiman @Haziq @Aina @Lina @Mira — kolaborasi tercetus automatik bila perlu)';
+        'Taip arahan kepada pasukan AI... (Guna @Boss @Aiman @Haziq @Aina @Lina @Mira — mesyuarat tercetus automatik bila perlu)';
       this.composerHintEl.textContent =
         'Enter untuk hantar · Shift+Enter baris baharu · Auto-esan bila perlu kolaborasi pasukan';
     } else if (staff) {
@@ -1132,6 +1163,7 @@ export class CommandHub {
 
   syncTeamStatusSummary() {
     if (this.activeChannel !== 'all') return;
+    const total = this.characters.length;
     const workingCount = this.characters.filter(
       (c) => c.activity === 'work' || c.activity === 'collaborate'
     ).length;
@@ -1140,13 +1172,13 @@ export class CommandHub {
     ).length;
     if (huddleCount > 0) {
       this.statusPillEl.dataset.mode = 'collab';
-      this.statusTextEl.textContent = `${huddleCount} Staf Sedang Berbincang`;
+      this.statusTextEl.textContent = `${huddleCount} Staf di Bilik Mesyuarat`;
     } else if (workingCount > 0) {
       this.statusPillEl.dataset.mode = 'work';
-      this.statusTextEl.textContent = `${workingCount}/5 Staf Bekerja`;
+      this.statusTextEl.textContent = `${workingCount}/${total} Staf Bekerja`;
     } else {
       this.statusPillEl.dataset.mode = 'team';
-      this.statusTextEl.textContent = '5 Staf Sedia Menerima Arahan';
+      this.statusTextEl.textContent = `${total} Staf Sedia Menerima Arahan`;
     }
   }
 
@@ -1185,9 +1217,9 @@ export class CommandHub {
       empty.className = 'hub-empty-state';
       empty.innerHTML = isTeam
         ? `
-          <div class="empty-icon">✦</div>
-          <h3>Hab Komando Semua AI Sedia</h3>
-          <p>Taip satu arahan untuk berinteraksi terus dengan kesemua 5 staf AI. Mereka akan <strong>bekerjasama secara automatik di pejabat 3D</strong> jika tugasan merentasi kepakaran, atau aktifkan <strong>🔬 Deep Research</strong> untuk kajian berperingkat jangka panjang.</p>
+          <div class="empty-icon">👑</div>
+          <h3>Hab Komando 6 Staf AI Sedia</h3>
+          <p>Taip satu arahan untuk berinteraksi terus dengan <strong>Boss Besar + 5 Pakar AI</strong>. Mereka akan <strong>bersidang di Bilik Mesyuarat 3D</strong> secara automatik jika tugasan memerlukan agihan kerja atau <strong>🔬 Deep Research</strong>.</p>
           <div class="empty-roster-pills">
             ${this.characters
               .map(
@@ -1522,6 +1554,10 @@ export class CommandHub {
     this.theaterStepPillEl.textContent = stepLabel;
     this.theaterStatusTextEl.textContent = statusText;
     this.theaterExchangeFeedEl.innerHTML = '';
+    if (this.theaterDelegationBoardEl) {
+      this.theaterDelegationBoardEl.innerHTML = '';
+      this.theaterDelegationBoardEl.hidden = true;
+    }
 
     this.theaterProgressBarEl.classList.add('is-indeterminate');
     this.theaterProgressBarEl.style.width = '38%';
@@ -1597,11 +1633,56 @@ export class CommandHub {
     this.theaterExchangeFeedEl.scrollTop = this.theaterExchangeFeedEl.scrollHeight;
   }
 
+  setDelegationBoard(delegations = []) {
+    if (!this.theaterDelegationBoardEl) return;
+    if (!Array.isArray(delegations) || delegations.length === 0) {
+      this.theaterDelegationBoardEl.hidden = true;
+      this.theaterDelegationBoardEl.innerHTML = '';
+      return;
+    }
+    this.theaterDelegationBoardEl.hidden = false;
+    this.theaterDelegationBoardEl.innerHTML = `
+      <div class="delegation-board-head">👑 Papan Agihan Tugas Boss Besar</div>
+      <div class="delegation-board-list">
+        ${delegations
+          .map(
+            (d) => `
+          <div class="delegation-row" data-staff-id="${escapeHtml(d.staffId)}" data-status="pending">
+            <span class="chip-dot" style="background:${d.accentColor || '#38bdf8'}"></span>
+            <strong class="delegation-name">${escapeHtml(d.name)}</strong>
+            <span class="delegation-task">${escapeHtml(d.task)}</span>
+            <span class="delegation-status-pill">Menunggu</span>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  updateDelegationStatus(staffId, status = 'active') {
+    if (!this.theaterDelegationBoardEl || this.theaterDelegationBoardEl.hidden) return;
+    const row = this.theaterDelegationBoardEl.querySelector(
+      `.delegation-row[data-staff-id="${CSS.escape(staffId)}"]`
+    );
+    if (!row) return;
+    row.dataset.status = status;
+    const pill = row.querySelector('.delegation-status-pill');
+    if (pill) {
+      pill.textContent =
+        status === 'done' ? '✓ Siap' : status === 'active' ? '⚡ Bekerja' : 'Menunggu';
+    }
+  }
+
   hideLiveTheater() {
     this.isBusy = false;
     this.sendBtn.disabled = false;
     this.theaterEl.hidden = true;
     this.theaterExchangeFeedEl.innerHTML = '';
+    if (this.theaterDelegationBoardEl) {
+      this.theaterDelegationBoardEl.hidden = true;
+      this.theaterDelegationBoardEl.innerHTML = '';
+    }
   }
 
   // =========================================================
@@ -1695,7 +1776,7 @@ export class CommandHub {
       this.toastPreviewEl.textContent =
         prevCount > 0
           ? `Anda mempunyai ${prevCount} rekod kerja terdahulu yang sedia disambung. Pautan terus ke 5 folder Google Drive tersedia dalam tab Taklimat.`
-          : 'Semua 5 staf AI sedia menerima arahan, berkolaborasi di pejabat 3D, atau melakukan Deep Research.';
+          : 'Boss Besar + 5 pakar AI sedia menerima arahan, bersidang di Bilik Mesyuarat 3D, atau melakukan Deep Research.';
     } else {
       this.toastPreviewEl.textContent =
         'Data terkini Google Drive, Calendar & Tasks telah diselaraskan.';
@@ -1792,7 +1873,9 @@ export class CommandHub {
       : '5 Pautan Pantas';
     this.briefingDriveGridEl.innerHTML = '';
 
-    this.characters.forEach((ch) => {
+    this.characters
+      .filter((ch) => !ch.config.isBoss)
+      .forEach((ch) => {
       const cfg = ch.config;
       const roomInfo = driveRooms[cfg.roomKey];
       const files = Array.isArray(roomInfo?.files) ? roomInfo.files : [];

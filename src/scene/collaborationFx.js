@@ -1,19 +1,23 @@
 import * as THREE from 'three';
+import { MEETING_ROOM_CONFIG } from './config.js';
 
 /**
- * Kesan Visual 3D untuk Kolaborasi Berbilang-Ejen & Deep Research:
- * - Gelang Hologram Zon Mesyuarat di pusat lorong utama (0, 0, 0)
- * - Garisan sambungan bercahaya antara staf AI yang sedang bekerjasama
- * - Bebola data bercahaya (Knowledge Orbs) yang terbang melengkung antara karakter
- *   setiap kali mereka bertukar maklumat / dapatan penyelidikan!
+ * Kesan Visual 3D untuk Bilik Mesyuarat Eksekutif (Kolaborasi & Deep Research):
+ * - Projektor Hologram di tengah meja persidangan Bilik Mesyuarat
+ * - Garisan sambungan bercahaya antara staf AI di kerusi mesyuarat & kristal hologram
+ * - Bebola data bercahaya (Knowledge Orbs) yang terbang melengkung merentasi meja mesyuarat!
  */
 export function buildCollaborationFx() {
   const group = new THREE.Group();
   group.name = 'CollaborationFX';
 
-  const HUB_CENTER = new THREE.Vector3(0, 0.04, 0);
+  const HUB_CENTER = new THREE.Vector3(
+    MEETING_ROOM_CONFIG.centerX,
+    0.83,
+    MEETING_ROOM_CONFIG.centerZ
+  );
 
-  // 1. Gelang hologram lantai di pusat pejabat (x = 0, z = 0)
+  // 1. Gelang hologram di atas meja persidangan Bilik Mesyuarat
   const hubGroup = new THREE.Group();
   hubGroup.position.copy(HUB_CENTER);
 
@@ -25,7 +29,7 @@ export function buildCollaborationFx() {
     depthWrite: false,
   });
   const outerRing = new THREE.Mesh(
-    new THREE.RingGeometry(1.38, 1.48, 48),
+    new THREE.RingGeometry(0.66, 0.74, 48),
     outerRingMat
   );
   outerRing.rotation.x = -Math.PI / 2;
@@ -39,7 +43,7 @@ export function buildCollaborationFx() {
     depthWrite: false,
   });
   const innerRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.42, 0.49, 32),
+    new THREE.RingGeometry(0.32, 0.38, 32),
     innerRingMat
   );
   innerRing.rotation.x = -Math.PI / 2;
@@ -53,22 +57,22 @@ export function buildCollaborationFx() {
     opacity: 0,
     depthWrite: false,
   });
-  const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(1.38, 40), discMat);
+  const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(0.66, 40), discMat);
   floorDisc.rotation.x = -Math.PI / 2;
   floorDisc.position.y = -0.002;
   hubGroup.add(floorDisc);
 
-  // Nod hologram terapung di tengah bulatan semasa kolaborasi / deep research
+  // Nod hologram terapung di tengah meja persidangan semasa mesyuarat aktif
   const coreMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
-    emissiveIntensity: 1.1,
+    emissiveIntensity: 1.25,
     transparent: true,
     opacity: 0,
     roughness: 0.2,
   });
-  const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), coreMat);
-  coreCrystal.position.set(0, 1.05, 0);
+  const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), coreMat);
+  coreCrystal.position.set(0, 0.65, 0);
   hubGroup.add(coreCrystal);
 
   const orbitHaloMat = new THREE.MeshBasicMaterial({
@@ -79,10 +83,10 @@ export function buildCollaborationFx() {
     depthWrite: false,
   });
   const orbitHalo = new THREE.Mesh(
-    new THREE.RingGeometry(0.24, 0.28, 28),
+    new THREE.RingGeometry(0.28, 0.33, 28),
     orbitHaloMat
   );
-  orbitHalo.position.set(0, 1.05, 0);
+  orbitHalo.position.set(0, 0.65, 0);
   hubGroup.add(orbitHalo);
 
   group.add(hubGroup);
@@ -213,25 +217,30 @@ export function buildCollaborationFx() {
 
     hubGroup.visible = outerRingMat.opacity > 0.01;
     if (hubGroup.visible) {
-      outerRing.rotation.z = elapsedTime * 0.35;
-      innerRing.rotation.z = -elapsedTime * 0.65;
-      coreCrystal.position.y = 1.08 + Math.sin(elapsedTime * 3.2) * 0.12;
-      coreCrystal.rotation.y = elapsedTime * 1.4;
+      outerRing.rotation.z = elapsedTime * 0.42;
+      innerRing.rotation.z = -elapsedTime * 0.72;
+      coreCrystal.position.y = 0.65 + Math.sin(elapsedTime * 3.2) * 0.11;
+      coreCrystal.rotation.y = elapsedTime * 1.5;
       coreCrystal.rotation.x = Math.sin(elapsedTime * 1.1) * 0.35;
       orbitHalo.position.y = coreCrystal.position.y;
       orbitHalo.rotation.x = Math.PI / 2.4 + Math.sin(elapsedTime * 2.2) * 0.28;
-      orbitHalo.rotation.y = elapsedTime * 1.8;
+      orbitHalo.rotation.y = elapsedTime * 1.9;
     }
 
-    // Kemas kini garisan sambungan daripada setiap karakter peserta ke pusat kristal
+    // Kemas kini garisan sambungan daripada setiap karakter peserta ke pusat kristal meja mesyuarat
     for (let i = 0; i < linkLines.length; i += 1) {
       const slot = linkLines[i];
       if (isActive && i < activeCharacters.length) {
         const ch = activeCharacters[i];
         const pos = ch.group.position;
         const posAttr = slot.geom.attributes.position;
-        posAttr.setXYZ(0, pos.x, 1.05, pos.z);
-        posAttr.setXYZ(1, 0, coreCrystal.position.y, 0);
+        posAttr.setXYZ(0, pos.x, 1.08, pos.z);
+        posAttr.setXYZ(
+          1,
+          HUB_CENTER.x,
+          HUB_CENTER.y + coreCrystal.position.y,
+          HUB_CENTER.z
+        );
         posAttr.needsUpdate = true;
 
         const isSpeaker = activeSpeakerId && ch.id === activeSpeakerId;

@@ -4101,3 +4101,135 @@ body.theme-sunset #app {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* =========================================================
+   Fasa 10: Bilik Mesyuarat Eksekutif, Boss Besar & Papan Agihan Tugas
+   ========================================================= */
+.hub-launcher-btn.meeting-pill {
+  background: linear-gradient(135deg, rgba(8, 145, 178, 0.88), rgba(6, 182, 212, 0.82));
+  border-color: rgba(103, 232, 249, 0.55);
+  color: #ecfeff;
+}
+
+.bulk-btn.meeting {
+  grid-column: 1 / -1;
+  background: rgba(6, 182, 212, 0.22);
+  border-color: rgba(34, 211, 238, 0.48);
+  color: #a5f3fc;
+}
+
+.bulk-btn.meeting:hover {
+  background: rgba(6, 182, 212, 0.36);
+  color: #ffffff;
+}
+
+.hub-program-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.hub-program-pill:hover {
+  background: rgba(245, 158, 11, 0.28);
+  color: #ffffff;
+}
+
+.hub-program-pill[hidden] {
+  display: none;
+}
+
+/* Papan Agihan Tugas Boss Besar dalam Live Theater */
+.theater-delegation-board {
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(30, 41, 59, 0.62);
+  border: 1px solid rgba(234, 179, 8, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theater-delegation-board[hidden] {
+  display: none;
+}
+
+.delegation-board-head {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #fde047;
+  letter-spacing: 0.02em;
+}
+
+.delegation-board-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+
+.delegation-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 0.71rem;
+  color: #e2e8f0;
+}
+
+.delegation-row[data-status='active'] {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.delegation-row[data-status='done'] {
+  border-color: rgba(34, 197, 94, 0.42);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.delegation-name {
+  flex-shrink: 0;
+  color: #ffffff;
+}
+
+.delegation-task {
+  flex: 1;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delegation-status-pill {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+
+.delegation-row[data-status='active'] .delegation-status-pill {
+  background: rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+}
+
+.delegation-row[data-status='done'] .delegation-status-pill {
+  background: rgba(34, 197, 94, 0.25);
+  color: #86efac;
+}

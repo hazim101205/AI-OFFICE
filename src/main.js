@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import './style.css';
-import { CHARACTER_CONFIGS, ROOM_VIEWS } from './scene/config.js';
+import {
+  CHARACTER_CONFIGS,
+  ROOM_VIEWS,
+  MEETING_ROOM_CONFIG,
+} from './scene/config.js';
 import { buildOfficeRoom } from './scene/officeRoom.js';
 import { buildFurniture } from './scene/furniture.js';
 import { ChibiCharacter, ActivitySpotCoordinator } from './scene/character.js';
@@ -86,7 +90,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdce7f3);
 
 // 2. Kamera Isometrik Sejati (OrthographicCamera)
-const ISO_OFFSET = new THREE.Vector3(21, 18.2, 21);
+const ISO_OFFSET = new THREE.Vector3(24, 20.8, 24);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0.7, 0.1);
 const DEFAULT_CAM_POS = DEFAULT_TARGET.clone().add(ISO_OFFSET);
 
@@ -97,8 +101,8 @@ function getViewportSize() {
 }
 
 function getFrustumSize(currentAspect) {
-  const minHorizontalSpan = currentAspect < 0.85 ? 26.5 : 23.8;
-  const baseFrustum = currentAspect < 1.25 ? 24.5 : 20.8;
+  const minHorizontalSpan = currentAspect < 0.85 ? 31.5 : 29.0;
+  const baseFrustum = currentAspect < 1.25 ? 27.5 : 23.2;
   return Math.max(baseFrustum, minHorizontalSpan / Math.max(currentAspect, 0.38));
 }
 
@@ -189,25 +193,29 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.width = 2048;
 sunLight.shadow.mapSize.height = 2048;
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 60;
-sunLight.shadow.camera.left = -16;
-sunLight.shadow.camera.right = 16;
-sunLight.shadow.camera.top = 14;
-sunLight.shadow.camera.bottom = -14;
+sunLight.shadow.camera.far = 70;
+sunLight.shadow.camera.left = -20;
+sunLight.shadow.camera.right = 20;
+sunLight.shadow.camera.top = 16;
+sunLight.shadow.camera.bottom = -16;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-const studyFillLight = new THREE.PointLight(0xfff3de, 0.58, 11);
-studyFillLight.position.set(7.2, 2.8, -5.2);
+const studyFillLight = new THREE.PointLight(0xfff3de, 0.58, 12);
+studyFillLight.position.set(9.8, 2.8, -5.2);
 scene.add(studyFillLight);
 
-const studioFillLight = new THREE.PointLight(0xe0f2fe, 0.6, 10);
-studioFillLight.position.set(-6.8, 2.6, 5.2);
+const studioFillLight = new THREE.PointLight(0xe0f2fe, 0.6, 11);
+studioFillLight.position.set(-10.0, 2.6, 5.2);
 scene.add(studioFillLight);
 
-const loungeLight = new THREE.PointLight(0xfde68a, 0.55, 10);
-loungeLight.position.set(-2.4, 2.3, 3.6);
+const loungeLight = new THREE.PointLight(0xfde68a, 0.55, 11);
+loungeLight.position.set(3.8, 2.4, 4.6);
 scene.add(loungeLight);
+
+const meetingLight = new THREE.PointLight(0x38bdf8, 0.52, 11);
+meetingLight.position.set(MEETING_ROOM_CONFIG.centerX, 2.8, MEETING_ROOM_CONFIG.centerZ);
+scene.add(meetingLight);
 
 // 6b. Sistem Suasana Pencahayaan Pejabat 3D (Auto Waktu MY / Siang / Senja / Malam)
 const LIGHTING_THEMES = {
@@ -224,6 +232,7 @@ const LIGHTING_THEMES = {
     studyIntensity: 0.58,
     studioIntensity: 0.6,
     loungeIntensity: 0.55,
+    meetingIntensity: 0.52,
     exposure: 1.05,
     bodyClass: 'theme-day',
   },
@@ -240,6 +249,7 @@ const LIGHTING_THEMES = {
     studyIntensity: 1.05,
     studioIntensity: 0.85,
     loungeIntensity: 1.15,
+    meetingIntensity: 0.95,
     exposure: 0.98,
     bodyClass: 'theme-sunset',
   },
@@ -256,6 +266,7 @@ const LIGHTING_THEMES = {
     studyIntensity: 1.65,
     studioIntensity: 1.55,
     loungeIntensity: 1.6,
+    meetingIntensity: 1.55,
     exposure: 0.92,
     bodyClass: 'theme-night',
   },
@@ -318,6 +329,7 @@ function applyLightingInstant() {
   studyFillLight.intensity = preset.studyIntensity;
   studioFillLight.intensity = preset.studioIntensity;
   loungeLight.intensity = preset.loungeIntensity;
+  meetingLight.intensity = preset.meetingIntensity;
   renderer.toneMappingExposure = preset.exposure;
   syncLightingButtonUI();
 }
@@ -335,6 +347,7 @@ function updateLightingSmooth(dt) {
   studyFillLight.intensity = THREE.MathUtils.lerp(studyFillLight.intensity, preset.studyIntensity, alpha);
   studioFillLight.intensity = THREE.MathUtils.lerp(studioFillLight.intensity, preset.studioIntensity, alpha);
   loungeLight.intensity = THREE.MathUtils.lerp(loungeLight.intensity, preset.loungeIntensity, alpha);
+  meetingLight.intensity = THREE.MathUtils.lerp(meetingLight.intensity, preset.meetingIntensity, alpha);
   renderer.toneMappingExposure = THREE.MathUtils.lerp(
     renderer.toneMappingExposure,
     preset.exposure,
@@ -503,45 +516,62 @@ CHARACTER_CONFIGS.forEach((cfg) => {
 });
 
 // =========================================================
-// Penyelarasan Huddle 3D (Kolaborasi & Deep Research Visual)
+// Penyelarasan Bilik Mesyuarat 3D (Kolaborasi, Deep Research & Panggil Mesyuarat)
 // =========================================================
-function computeHuddlePositions(count) {
-  const spots = [];
-  const rx = count >= 4 ? 1.28 : 1.08;
-  const rz = count >= 4 ? 0.8 : 0.72;
-  const startAngle = -Math.PI / 2;
-  for (let i = 0; i < count; i += 1) {
-    const angle = startAngle + (i * Math.PI * 2) / Math.max(count, 1);
-    spots.push({
-      x: Math.cos(angle) * rx,
-      z: Math.sin(angle) * rz,
-    });
-  }
-  return spots;
+function assignMeetingRoomSeats(participantIds) {
+  const seats = MEETING_ROOM_CONFIG.seats;
+  // Susun supaya Boss Besar sentiasa duduk di kerusi kepala meja (Seat 0)
+  const ordered = [...participantIds].sort((a, b) =>
+    a === 'boss' ? -1 : b === 'boss' ? 1 : 0
+  );
+  const map = new Map();
+  ordered.forEach((id, idx) => {
+    map.set(id, seats[idx % seats.length]);
+  });
+  return map;
 }
 
 function summonHuddle(participantIds, mode = 'collab') {
   const chars = participantIds
     .map((id) => charactersById.get(id))
     .filter(Boolean);
-  const spots = computeHuddlePositions(chars.length);
-  const label = mode === 'research' ? 'Research' : 'Kolaborasi';
+  const seatMap = assignMeetingRoomSeats(chars.map((c) => c.id));
+  const tableCenter = {
+    x: MEETING_ROOM_CONFIG.centerX,
+    z: MEETING_ROOM_CONFIG.centerZ,
+  };
+  const label = mode === 'research' ? 'Research' : 'Mesyuarat';
 
-  chars.forEach((ch, idx) => {
-    const spot = spots[idx] || { x: 0, z: 0 };
-    ch.setTaskBadge(mode === 'research' ? 'Research...' : 'Kolaborasi...');
+  chars.forEach((ch) => {
+    const seat = seatMap.get(ch.id) || MEETING_ROOM_CONFIG.seats[0];
+    ch.setTaskBadge(mode === 'research' ? 'Research...' : 'Mesyuarat...');
     ch.showBubble(
-      mode === 'research'
-        ? 'Jom berkumpul untuk Deep Research!'
-        : 'Baik! Jom berbincang di tengah!',
-      2600
+      ch.id === 'boss'
+        ? mode === 'research'
+          ? 'Semua ke Bilik Mesyuarat untuk Deep Research!'
+          : 'Semua ke Bilik Mesyuarat! Kita bincang sekarang.'
+        : mode === 'research'
+          ? 'Menuju ke Bilik Mesyuarat untuk Deep Research!'
+          : 'Baik Boss! Menuju ke Bilik Mesyuarat!',
+      2800
     );
-    ch.goToHuddle(spot, { x: 0, z: 0 }, label);
+    ch.goToHuddle(seat, tableCenter, label);
     syncDeskAndUI(ch);
   });
 
+  furniture.setMeetingActive(mode);
   collabFx.setSession(mode, chars);
-  focusRoomView('all');
+  focusRoomView('meeting');
+}
+
+function callExecutiveMeeting() {
+  const allIds = characters.map((c) => c.id);
+  summonHuddle(allIds, 'collab');
+  soundFx.playClick();
+  if (commandHub) {
+    commandHub.open('all');
+    commandHub.setInteractionMode('collab');
+  }
 }
 
 function highlightHuddleSpeaker(speakerId, targetId, participantIds, bubbleText = null) {
@@ -549,7 +579,11 @@ function highlightHuddleSpeaker(speakerId, targetId, participantIds, bubbleText 
   const target = charactersById.get(targetId);
   if (!speaker) return;
 
-  const lookPos = target ? target.group.position : { x: 0, z: 0 };
+  const tableCenter = {
+    x: MEETING_ROOM_CONFIG.centerX,
+    z: MEETING_ROOM_CONFIG.centerZ,
+  };
+  const lookPos = target ? target.group.position : tableCenter;
   speaker.setHuddleSpeaking(true, lookPos);
   if (bubbleText) {
     speaker.showBubble(bubbleText, 4600);
@@ -582,7 +616,8 @@ function fireHuddleExchangeFx(fromId, toId, snippet) {
   }
 }
 
-function releaseHuddle(participantIds, completionBubble = 'Selesai! Balik ke sofa dulu.') {
+function releaseHuddle(participantIds, completionBubble = 'Mesyuarat selesai! Balik ke posisi masing-masing.') {
+  furniture.setMeetingActive(null);
   collabFx.setSession(null, []);
   collabFx.setActiveSpeaker(null);
   participantIds.forEach((id) => {
@@ -592,7 +627,7 @@ function releaseHuddle(participantIds, completionBubble = 'Selesai! Balik ke sof
     if (completionBubble) {
       ch.showBubble(completionBubble, 3200);
     }
-    ch.leaveHuddle('rest');
+    ch.leaveHuddle(ch.id === 'boss' ? 'work' : 'rest');
     syncDeskAndUI(ch);
   });
 }
@@ -661,9 +696,15 @@ async function runSingleStaffOperation({
   });
 
   const history = officeStore.getConversationHistoryForApi(op.channelId, 8);
+  const currentProgram = officeStore.getPreferences().currentProgram || 'SJK 2.0';
+  const effectiveSystemPrompt =
+    character.id === 'haziq' && currentProgram !== 'SJK 2.0'
+      ? `${character.config.systemPrompt}\n\n[Kemas Kini Fokus Program Terkini]\nPengguna telah mengemas kini program fokus semasa anda kepada: "${currentProgram}". Utamakan perancangan fasa, pemantauan kemajuan & laporan bagi program "${currentProgram}" (sambil mengekalkan akses folder Drive sedia ada).`
+      : character.config.systemPrompt;
+
   const result = await generateStaffReply({
     prompt,
-    systemPrompt: character.config.systemPrompt,
+    systemPrompt: effectiveSystemPrompt,
     roomKey: character.config.roomKey,
     staffName: character.config.name,
     modelTier,
@@ -852,11 +893,13 @@ async function handleHubSubmit({
       officeStore.addMessage(channelId, {
         senderType: 'ai',
         kind: 'research',
-        staffName: 'Aina & Pasukan Penyelidik',
+        staffId: 'boss',
+        staffName: 'Boss Besar & Pasukan Penyelidik',
         completedRounds: res.completedRounds,
         participants: res.participants,
         exchanges: res.exchanges,
         text: res.text,
+        actionsExecuted: res.actionsExecuted || [],
         groundingSources: res.groundingSources,
         modelUsed: res.modelUsed,
         modelTierUsed: res.modelTierUsed,
@@ -872,6 +915,7 @@ async function handleHubSubmit({
         channelId,
         status: 'done',
         summary: `Laporan Deep Research (${res.completedRounds} pusingan): ${summarizeCleanPreview(res.text)}`,
+        actionsExecuted: res.actionsExecuted || [],
       });
 
       soundFx.playDone();
@@ -973,15 +1017,17 @@ async function handleHubSubmit({
         if (ev.type === 'collab_plan') {
           totalSteps = ev.totalSteps || totalSteps;
           summonHuddle(ev.participants, 'collab');
+          commandHub.setDelegationBoard(ev.delegations || []);
           commandHub.updateTheaterProgress({
-            title: `🤝 Kolaborasi Aktif (${ev.participants.length} Staf AI)`,
+            title: `🏛 Mesyuarat Pasukan (${ev.participants.length} Staf AI)`,
             participantIds: ev.participants,
             stepLabel: `0/${totalSteps} Langkah`,
-            statusText: ev.reason || 'Pasukan sedang berkumpul di pusat pejabat 3D...',
+            statusText: ev.reason || 'Pasukan sedang mengambil tempat di Bilik Mesyuarat 3D...',
             percent: 8,
           });
         } else if (ev.type === 'step_start') {
           const pct = Math.round(((ev.stepIndex - 0.5) / totalSteps) * 100);
+          commandHub.updateDelegationStatus(ev.speakerId, 'active');
           highlightHuddleSpeaker(
             ev.speakerId,
             ev.targetId,
@@ -996,6 +1042,7 @@ async function handleHubSubmit({
           });
         } else if (ev.type === 'exchange') {
           const ex = ev.exchange;
+          commandHub.updateDelegationStatus(ex.fromId, 'done');
           fireHuddleExchangeFx(ex.fromId, ex.toId, ex.bubbleSnippet);
           commandHub.appendTheaterExchange(ex);
         }
@@ -1091,19 +1138,19 @@ async function runLoginBriefing(isManualRefresh = false) {
   const meta = isManualRefresh ? officeStore.getMeta() : officeStore.recordLogin();
   commandHub.setBriefingLoading();
 
-  // Ucapan mesra karakter 3D setiap kali pengguna log masuk
+  // Ucapan mesra karakter 3D setiap kali pengguna log masuk (diketuai Boss Besar)
   if (!isManualRefresh) {
-    const aina = charactersById.get('aina');
-    const aiman = charactersById.get('aiman');
-    if (aina) {
-      aina.showBubble('Selamat kembali! Saya sedang semak jadual & Drive terkini...', 4200);
+    const boss = charactersById.get('boss');
+    const haziq = charactersById.get('haziq');
+    if (boss) {
+      boss.showBubble('Selamat kembali! Saya sedang sediakan taklimat harian HQ...', 4500);
     }
-    if (aiman) {
+    if (haziq) {
       window.setTimeout(() => {
         if (!activeOperation) {
-          aiman.showBubble('Hai! Klik "Sembang Semua AI" jika perlukan pasukan kami.', 3800);
+          haziq.showBubble('Bilik Mesyuarat sedia! Klik "Mesyuarat" untuk kumpul semua 6 AI.', 4000);
         }
-      }, 2200);
+      }, 2400);
     }
   }
 
@@ -1146,7 +1193,7 @@ async function runLoginBriefing(isManualRefresh = false) {
           : '- Mod pembangunan lokal aktif: pautan terus ke kesemua **5 folder Google Drive** sedia diakses di bawah.',
         prevLogs.length > 0
           ? `- Rekod kerja terdahulu: **${prevLogs.length} tugasan terbaru** sedia untuk disambung semula.`
-          : '- Tiada tugasan tertunggak — pasukan 5 staf AI sedia menerima arahan atau Deep Research.',
+          : '- Tiada tugasan tertunggak — pasukan 6 staf AI (Boss Besar + 5 Pakar) sedia menerima arahan atau bersidang di Bilik Mesyuarat.',
       ].join('\n');
       commandHub.setBriefingNarrative(fallbackText);
     }
@@ -1214,18 +1261,25 @@ commandHub = new CommandHub({
   },
 });
 
-// Butang pantas Semua Kerja / Semua Rehat
+// Butang pantas Semua Kerja / Panggil Mesyuarat / Semua Rehat
 document.getElementById('btn-all-work').addEventListener('click', () => {
+  furniture.setMeetingActive(null);
+  collabFx.setSession(null, []);
   characters.forEach((ch) => {
     ch.setMode('work');
     syncDeskAndUI(ch);
   });
 });
 
+document.getElementById('btn-call-meeting')?.addEventListener('click', callExecutiveMeeting);
+document.getElementById('btn-call-meeting-top')?.addEventListener('click', callExecutiveMeeting);
+
 document.getElementById('btn-all-rest').addEventListener('click', () => {
   if (activeOperation) {
     cancelActiveOperation('Semua staf ditukar kepada Rehat.');
   }
+  furniture.setMeetingActive(null);
+  collabFx.setSession(null, []);
   characters.forEach((ch) => {
     ch.setMode('rest');
     syncDeskAndUI(ch);
@@ -1474,13 +1528,18 @@ function handleKeyDown(event) {
     return;
   }
 
-  // Pintasan 1–6 untuk lompat kamera terus ke setiap bilik!
-  if (event.key >= '1' && event.key <= '6') {
+  // Pintasan 1–8 untuk lompat kamera terus ke setiap bilik & Bilik Mesyuarat!
+  if (event.key >= '1' && event.key <= '8') {
     const view = ROOM_VIEWS[Number(event.key) - 1];
     if (view) {
       focusRoomView(view.id);
       soundFx.playClick();
     }
+    return;
+  }
+
+  if (event.key.toLowerCase() === 'm') {
+    callExecutiveMeeting();
     return;
   }
 
@@ -1564,9 +1623,9 @@ function animate() {
     }
   }
 
-  controls.target.x = THREE.MathUtils.clamp(controls.target.x, -10.5, 10.5);
-  controls.target.z = THREE.MathUtils.clamp(controls.target.z, -8.0, 8.0);
-  controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0.2, 2.2);
+  controls.target.x = THREE.MathUtils.clamp(controls.target.x, -13.5, 13.5);
+  controls.target.z = THREE.MathUtils.clamp(controls.target.z, -8.5, 8.5);
+  controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0.2, 2.4);
 
   controls.update();
   renderer.render(scene, camera);
