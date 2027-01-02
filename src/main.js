@@ -27,6 +27,7 @@ import {
   runDeepResearch,
   generateBriefingNarrative,
 } from './services/collaborationService.js';
+import { initBridgeOffice } from './ui/bridgeUI.js';
 
 const container = document.getElementById('canvas-container');
 
@@ -408,6 +409,7 @@ let hoveredCharacter = null;
 // Keadaan sesi AI aktif (tunggal / kolaborasi / deep research)
 let activeOperation = null;
 let commandHub = null;
+let bridgeOffice = null;
 
 function updateSelectionHighlights(targetChar) {
   characters.forEach((ch) => {
@@ -426,6 +428,7 @@ function selectCharacter(character) {
   if (commandHub) {
     commandHub.open(character.id);
   }
+  bridgeOffice?.inspect(character.id);
 }
 
 function clearCharacterSelection() {
@@ -567,6 +570,7 @@ function summonHuddle(participantIds, mode = 'collab') {
 function callExecutiveMeeting() {
   const allIds = characters.map((c) => c.id);
   summonHuddle(allIds, 'collab');
+  bridgeOffice?.onMeetingStarted();
   soundFx.playClick();
   if (commandHub) {
     commandHub.open('all');
@@ -1157,15 +1161,34 @@ async function runLoginBriefing(isManualRefresh = false) {
   const briefingData = await fetchWorkspaceBriefing({ signal });
   if (signal.aborted) return;
 
-  const cachedNarrative = officeStore.getMeta().lastBriefingNarrative || '';
+  // v2.0: taklimat sebenar daripada bridge (briefing.json)
+  let bridgeNarrative = '';
+  if (briefingData?.bridge) {
+    const br = briefingData.bridge;
+    bridgeNarrative = [
+      `**${br.greeting || 'Taklimat Terkini MARKAS-AI'}**`,
+      br.summary ? `- ${br.summary}` : '',
+      ...(br.alerts || []).map((a) => `- ⚠ **${a.source}:** ${a.text}`),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const cachedNarrative = bridgeNarrative || officeStore.getMeta().lastBriefingNarrative || '';
   commandHub.setBriefingData(briefingData, cachedNarrative);
 
   if (!isManualRefresh) {
     commandHub.showLoginBriefingToast({
       meta,
       briefingData,
-      narrative: '',
+      narrative: bridgeNarrative,
     });
+  }
+
+  if (bridgeNarrative) {
+    officeStore.saveBriefingNarrative(bridgeNarrative);
+    commandHub.setBriefingNarrative(bridgeNarrative);
+    return;
   }
 
   // Jana ringkasan eksekutif AI ringkas (jika kunci API / Netlify tersedia)
@@ -1261,8 +1284,22 @@ commandHub = new CommandHub({
   },
 });
 
+// v2.0: lapisan OpenBot Bridge (status langsung, Kanban, Mesyuarat Pintar, Hologram)
+bridgeOffice = initBridgeOffice({
+  scene,
+  charactersById,
+  collabFx,
+  commandHub,
+  focusRoomView,
+  summonHuddle,
+  releaseHuddle,
+  syncChar: syncDeskAndUI,
+  onBriefingUpdated: () => runLoginBriefing(true),
+});
+
 // Butang pantas Semua Kerja / Panggil Mesyuarat / Semua Rehat
 document.getElementById('btn-all-work').addEventListener('click', () => {
+  bridgeOffice?.postAction('all_work');
   furniture.setMeetingActive(null);
   collabFx.setSession(null, []);
   characters.forEach((ch) => {
@@ -1275,6 +1312,7 @@ document.getElementById('btn-call-meeting')?.addEventListener('click', callExecu
 document.getElementById('btn-call-meeting-top')?.addEventListener('click', callExecutiveMeeting);
 
 document.getElementById('btn-all-rest').addEventListener('click', () => {
+  bridgeOffice?.postAction('all_rest');
   if (activeOperation) {
     cancelActiveOperation('Semua staf ditukar kepada Rehat.');
   }
@@ -1456,21 +1494,18 @@ const modalHealthEl = document.getElementById('modal-system-health');
 function renderModalHealth(health) {
   if (!modalHealthEl) return;
   if (!health) {
-    modalHealthEl.textContent = 'Menyemak status pelayan AI...';
+    modalHealthEl.textContent = 'Menyemak status bridge OpenBot...';
     return;
   }
-  const cooling = Array.isArray(health.coolingModels) ? health.coolingModels : [];
   modalHealthEl.innerHTML = `
     <div class="health-grid">
-      <div class="health-row"><span>Mod Pelayan</span><strong>${health.mode === 'edge' ? 'Netlify Edge (/api/gemini)' : 'Mod Pembangunan Lokal'}</strong></div>
-      <div class="health-row"><span>Kunci API Gemini</span><strong class="${health.apiKeyConfigured ? 'ok-text' : 'warn-text'}">${health.apiKeyConfigured ? '✓ Aktif' : '✕ Belum Ditetapkan'}</strong></div>
-      <div class="health-row"><span>Google Workspace</span><strong class="${health.workspaceEnabled ? 'ok-text' : 'muted-text'}">${health.workspaceEnabled ? '✓ Bersambung' : '○ Tidak Aktif (Lokal)'}</strong></div>
-      <div class="health-row"><span>Model Pro / Flash / Lite</span><strong>${escapeHtml(health.models?.pro || '-')} · ${escapeHtml(health.models?.flash || '-')} · ${escapeHtml(health.models?.lite || '-')}</strong></div>
-      <div class="health-row"><span>Sandaran Automatik</span><strong class="ok-text">${cooling.length > 0 ? `Aktif (${cooling.map((c) => escapeHtml(c.model)).join(', ')} dalam cooldown)` : '✓ Semua Tahap Sedia (Auto-Fallback Aktif)'}</strong></div>
+      <div class="health-row"><span>Bridge OpenBot</span><strong class="${health.bridgeOnline ? 'ok-text' : 'warn-text'}">${health.bridgeOnline ? '✓ Online (:3100)' : '✕ OFFLINE — jalankan bun run office'}</strong></div>
+      <div class="health-row"><span>Webhook OpenBot</span><strong class="${health.webhookConfigured ? 'ok-text' : 'muted-text'}">${health.webhookConfigured ? '✓ Aktif' : '○ Mod fail sahaja'}</strong></div>
+      <div class="health-row"><span>Ejen Disambung</span><strong>${health.agents || 0} / 6</strong></div>
+      <div class="health-row"><span>Folder Kongsi</span><strong class="ok-text">${escapeHtml(health.bridgeDir || '-')}</strong></div>
     </div>
   `;
 }
-
 async function refreshSystemHealth() {
   const health = await fetchSystemHealth();
   commandHub.setSystemHealth(health);
@@ -1649,6 +1684,7 @@ if (import.meta.hot) {
       briefingAbortController.abort();
     }
     collabFx.dispose();
+    bridgeOffice?.dispose();
     characters.forEach((ch) => ch.dispose());
     cancelAnimationFrame(rafId);
     window.removeEventListener('resize', handleResize);

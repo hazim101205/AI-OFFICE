@@ -2079,13 +2079,13 @@ export class CommandHub {
         const coolingCount = Array.isArray(h.coolingModels) ? h.coolingModels.length : 0;
         this.briefingSystemHealthEl.innerHTML = `
           <span class="health-chip ${h.apiKeyConfigured ? 'is-ok' : 'is-warn'}">
-            ${h.apiKeyConfigured ? '● Gemini API Sedia' : '● Kunci API Belum Ditetapkan'}
+            ${h.apiKeyConfigured ? '● Bridge OpenBot Online' : '○ Bridge OpenBot Offline'}
           </span>
           <span class="health-chip ${h.workspaceEnabled ? 'is-ok' : 'is-muted'}">
-            ${h.workspaceEnabled ? '● Google Workspace Aktif' : '○ Workspace Mod Lokal'}
+            ${h.workspaceEnabled ? '● Google Workspace Aktif' : '○ Workspace Offline'}
           </span>
           <span class="health-chip is-info">
-            ⚡ Lite: ${escapeHtml(h.models?.lite || 'gemini-3.5-flash-lite')}
+            Ejen: ${h.agents || 0} · Webhook: ${h.webhookConfigured ? 'aktif' : 'mod fail'}
           </span>
           ${
             coolingCount > 0
